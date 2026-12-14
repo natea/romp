@@ -2,63 +2,35 @@
 // duck the beams, dodge the crate stacks, sweep up coins, grab power-ups. Forest on the early stages, city later.
 // Chord Duel: the second runner is driven by the MIDI piano, one chord for each move (the rules are in duel.ts).
 // Two runners side by side share one obstacle sequence, so together-play is a fair race. Lean + vertical only: compact.
-import type { AnimTrack, Asset, ContainerResource, Entity, MeshInstance, StandardMaterial } from 'playcanvas';
-import { isAir, isLow, players, sim, tuning, type Player } from '../pose.ts';
+import type { Entity } from 'playcanvas';
+import { isAir, isLow, players, sim, tuning } from '../pose.ts';
 import { hardness } from '../meta.ts';
 import { ACTIONS, DUEL_ROUND, KEYS, LANE_OF, READY, SIZES, course, cueOf, earOf, gapOf, points, puppet, speedOf, type Action, type Row } from '../duel.ts';
 import { midi, onNotes } from '../midi.ts';
-import { boundsOf, color, flat, instanced, instantiate, node, own, shapes, show, type View } from '../engine.ts';
+import { node } from '../engine.ts';
 import { FAR, LANE, makeWorld, type Kind } from '../world.ts';
-import { PLAYER_COLORS, bursts as makeBursts, chordQuest, hitSound, hitStop, music, round, say, scoreHud, sfx, type Game } from '../kit.ts';
+import { chordQuest, hitSound, music, round, say, scoreHud, sfx, type Game } from '../kit.ts';
+import { cast, view, type Body } from '../runner.ts'; // the runners themselves, the camera and every effect
+export { view };
 
 const ROUND = 75, WINDOW = 1.1, POWER_TIME = 8, DEG = 180 / Math.PI;
 // `obj` moves down the track; `parts` are what is inside it (the five coins of a row, or the one power-up that spins).
 type Thing = { live: boolean; kind: Kind; lanes: number[]; z: number; cleared: boolean; taken: boolean[]; obj: Entity; parts: Entity[]; row?: Row };
 const HINT: Partial<Record<Kind, string>> = { barrels: 'Jump!', beam: 'Duck!', crates: 'Change lane!' };
 
-export const view: View = { position: [0, 4.4, 8.5], fov: 55, near: 0.1, far: 140, lookAt: [0, 1.6, -12] };
-
 export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scene, cleanup }: Game) {
   // In a duel the second track's runner has no body in front of the camera: chords move it (see `ghost` below).
-  const n = duel ? 2 : bodies, ghost: Pick<Player, 'present' | 'lift' | 'liftV' | 'steer'> = { present: true, lift: 0, liftV: 0, steer: 0 };
+  const n = duel ? 2 : bodies, ghost: Body = { present: true, lift: 0, liftV: 0, steer: 0 };
   const hard = hardness(stage);
   const trackX = (p: number) => (n === 1 ? 0 : (p - 0.5) * 8.4);
   // The places, obstacles and coins are in world.ts; this file is the runners and the rules.
   const root = node(scene.root);
-  const [{ build, dark, world }, robots] = await Promise.all([makeWorld({ scene, root, n, stage, trackX, view }), Promise.all(Array.from({ length: n }, () => instantiate('/assets/robot.glb')))]);
-  // Air rushing past: faint streaks, out at the sides only (never across the road you are reading), once you are really moving.
-  const STREAKS = 26, air = instanced(scene.root, shapes.quad(0.02, 1), STREAKS, 0.5), wind = Array.from({ length: STREAKS }, (_, i) => { air.paint(i, '#ffffff'); return { x: (i % 2 ? -1 : 1) * (4 + Math.random() * 8), y: 0.6 + Math.random() * 6, z: FAR * Math.random() }; });
-
-  // Runners: a skinned model each, with its own animation state. Running loops; Jump and Sitting are held poses we blend into.
-  const bubbleMesh = shapes.sphere(1.5, 16), bubbleLook = flat('#f472b6', { opacity: 0.25 });
-  const runners = robots.map(({ entity: model, asset }, p) => {
-    const holder = node(scene.root), meshes = (model.findComponents('render') as unknown as { meshInstances: MeshInstance[] }[]).flatMap((r) => r.meshInstances);
-    const k = 2.1 / (boundsOf(model).halfExtents.y * 2); // every robot is 2.1 tall
-    model.setLocalScale(k, k, k);
-    model.setLocalEulerAngles(0, 180, 0); // face up the track, away from the camera
-    const paints = new Map<StandardMaterial, StandardMaterial>();
-    for (const mi of meshes) {
-      const was = mi.material as StandardMaterial;
-      if (was.name !== 'Main') continue;
-      if (!paints.has(was)) { const m = own(was.clone()); m.diffuse = color(PLAYER_COLORS[p]); m.update(); paints.set(was, m); }
-      mi.material = paints.get(was)!;
-    }
-    holder.addChild(model);
-    model.addComponent('anim', { activate: true });
-    const anim = model.anim!;
-    anim.loadStateGraph({
-      layers: [{ name: 'base', states: [{ name: 'START' }, { name: 'Running', speed: 1, loop: true }, { name: 'Jump', speed: 1, loop: false }, { name: 'Sitting', speed: 1, loop: false }], transitions: [{ from: 'START', to: 'Running', time: 0, priority: 0 }] }],
-      parameters: {},
-    });
-    for (const name of ['Running', 'Jump', 'Sitting']) anim.assignAnimation(name, (asset.resource as ContainerResource & { animations: Asset[] }).animations.map((a) => a.resource as AnimTrack).find((track) => track.name === name)!);
-    const bubble = node(holder, bubbleMesh, bubbleLook, [0, 1.1, 0]), shadow = node(scene.root, dark.mesh, dark.look, [0, 0.04, 0]);
-    return { holder, anim, bubble, shadow, paints, now: 'Running', x: 0 };
-  });
-  const things: Thing[][] = Array.from({ length: n }, () => []), look = { x: 0, y: 0 };
+  const [{ build, world }, crew] = await Promise.all([makeWorld({ scene, root, n, stage, trackX, view }), cast(scene, hud, { n, lane: LANE, far: FAR, trackX })]);
+  const things: Thing[][] = Array.from({ length: n }, () => []), { runners } = crew;
 
   const length = duel ? DUEL_ROUND : ROUND;
-  const bursts = makeBursts(scene.root), chords = duel ? null : chordQuest({ hud, stage, cleanup }, length, 50);
-  const g = { dist: 0, nextRow: 30, row: 0, step: 0, scores: [0, 0], combo: [0, 0], hurt: [0, 0], magnet: [0, 0], double: [0, 0], shield: [false, false], said: [{ text: '', until: 0 }, { text: '', until: 0 }] };
+  const chords = duel ? null : chordQuest({ hud, stage, cleanup }, length, 50);
+  const g = { dist: 0, nextRow: 30, row: 0, scores: [0, 0], combo: [0, 0], magnet: [0, 0], double: [0, 0], shield: [false, false], said: [{ text: '', until: 0 }, { text: '', until: 0 }] };
   const tick = round(hud, length, () => {
     music.stop();
     if (duel) onEnd(d.scores, [[`Cleared ${d.cleared} of ${d.faced}`], [`${way.c.right} of ${way.c.asked} at the piano`, duel.roam || skill === 1 ? `Reached ${stepName()}` : ''].filter(Boolean)]);
@@ -146,37 +118,10 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
     const speed = (duel ? speedOf(d.steps) : 13 + 9 * Math.max(0, t / ROUND)) * hard, move = speed * dt;
     g.dist += move;
     if (!duel && t >= 0 && g.dist > g.nextRow) { g.nextRow = g.dist + Math.max(11, 24 - 8 * (t / ROUND)) / Math.sqrt(hard) + 4; spawn(t); }
-    if ((g.step -= dt) < 0) { g.step = 3.4 / speed; sfx('footstep_concrete', { vol: 0.25 }); }
 
     for (let p = 0; p < n; p++) {
       const pl = duel && p ? ghost : players[p], R = runners[p], list = things[p];
-      const air = isAir(pl), low = isLow(pl); // from the moment the move is clearly under way, not when it completes
-      // Analog steering: the runner is wherever your body puts it, continuously — with a gentle pull toward the
-      // nearest lane centre so you settle into lanes instead of hovering on the lines.
-      const free = pl.steer * LANE * 1.1, target = free + (Math.round(free / LANE) * LANE - free) * 0.35;
-      R.x += (Math.max(-LANE * 1.1, Math.min(LANE * 1.1, target)) - R.x) * Math.min(1, dt * 18);
-      const inLane = Math.round(R.x / LANE);
-      show(R.holder, pl.present);
-      R.holder.setLocalPosition(trackX(p) + R.x, Math.max(0, pl.lift) * 2.4, 0);
-      // The robot leans as you lean, and turns a little into a lane change.
-      R.holder.setLocalEulerAngles(0, (target - R.x) * -0.25 * DEG, (-pl.steer * 0.3 + (g.hurt[p] > 0 ? Math.sin(t * 40) * 0.15 : 0)) * DEG);
-      show(R.bubble, g.shield[p]);
-      if (show(R.shadow, pl.present)) { const up = Math.max(0, pl.lift) * 2.4, k = 1.7 / (1 + up * 0.5); R.shadow.setLocalPosition(trackX(p) + R.x, 0.04, 0.1); R.shadow.setLocalScale(k, 1, k * 0.8); } // the shadow stays on the road and shrinks as you leave it
-      // The runner is your body, continuously: it sinks as you start to bend and stretches as you rise, before any
-      // jump or duck has "triggered" — so the screen answers the first centimetre of every move.
-      const bend = Math.max(-0.3, Math.min(0.12, pl.lift * 0.4));
-      R.holder.setLocalScale(1 - bend * 0.5, 1 + bend, 1);
-      const want = air ? 'Jump' : low ? 'Sitting' : 'Running';
-      if (want !== R.now) {
-        R.anim.baseLayer?.transition(want, 0.08);
-        // Every move is answered the instant it is seen: a whoosh and dust at take-off, a thud on landing, a scrape into the slide.
-        if (t >= 0 && pl.present) {
-          sfx(want === 'Jump' ? 'maximize' : want === 'Sitting' ? 'minimize' : 'impactSoft_heavy', { vol: want === 'Running' ? 0.3 : 0.45 });
-          if (want !== 'Sitting') bursts.burst(trackX(p) + R.x, 0.15, 0.3, '#e7e5e4', 10, 3);
-        }
-        R.now = want;
-      }
-      R.anim.speed = R.now === 'Running' ? speed / 11 : 1;
+      const air = isAir(pl), low = isLow(pl), inLane = crew.move(p, pl, dt, t, speed, g.shield[p]);
 
       let next: Thing | undefined;
       for (const th of list) {
@@ -193,8 +138,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
             if (pl.present && Math.abs(cz) < 0.9 && (magnet || th.lanes[0] === inLane) && !air) {
               c.enabled = false;
               g.scores[p] += 10 * (g.double[p] > t ? 2 : 1);
-              hitSound('pepSound', th.taken.push(true), 0.5);
-              bursts.burst(trackX(p) + R.x, 1.1, 0, '#fde047', 6, 4);
+              crew.coin(p, th.taken.push(true));
             }
           });
         } else if (th.kind === 'magnet' || th.kind === 'shield' || th.kind === 'double') {
@@ -204,7 +148,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
             if (th.kind === 'shield') g.shield[p] = true; else g[th.kind][p] = t + POWER_TIME;
             sfx('powerUp', { vol: 0.9 }); say('power_up');
             g.said[p] = { text: { magnet: 'Magnet!', shield: 'Shield!', double: 'Double coins!' }[th.kind], until: t + 1.5 };
-            bursts.burst(trackX(p) + R.x, 1.3, 0, '#f472b6', 30, 8);
+            crew.power(p);
           }
         } else {
           if (near && (th.kind === 'barrels' ? air : th.kind === 'beam' ? low : !th.lanes.includes(inLane))) th.cleared = true; // any moment in the window counts
@@ -214,12 +158,10 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
             th.taken.push(true);
             if (!pl.present) { if (duel && p) th.row!.passed = true; /* nobody running on this track */ }
             else if (duel && judged(p, th)) { /* scored by the duel's own rules */ }
-            else if (th.cleared) { g.scores[p] += 15 * (1 + Math.min(20, ++g.combo[p]) / 10); hitSound('phaseJump', g.combo[p], 0.35); }
-            else if (g.shield[p]) { g.shield[p] = false; sfx('impactGlass_heavy'); bursts.burst(trackX(p) + R.x, 1.2, 0, '#f472b6', 40, 10); g.said[p] = { text: 'Shield saved you', until: t + 1.2 }; }
+            else if (th.cleared) { g.scores[p] += 15 * (1 + Math.min(20, ++g.combo[p]) / 10); crew.clear(p, g.combo[p]); }
+            else if (g.shield[p]) { g.shield[p] = false; crew.saved(p); g.said[p] = { text: 'Shield saved you', until: t + 1.2 }; }
             else {
-              g.combo[p] = 0; g.hurt[p] = 0.5;
-              sfx(th.kind === 'beam' ? 'impactMetal_heavy' : 'impactWood_heavy'); hud.shake(); hud.flash('#ef4444'); hitStop(110);
-              bursts.burst(trackX(p) + R.x, 1.2, 0, th.kind === 'beam' ? '#22d3ee' : '#b45309', 40, 11); // the obstacle goes to splinters
+              g.combo[p] = 0; crew.crash(p, th.kind as 'barrels' | 'beam' | 'crates');
               th.obj.enabled = false;
             }
           }
@@ -227,7 +169,6 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
         if (th.z > 12) { th.live = false; th.obj.destroy(); }
       }
       things[p] = list.filter((th) => th.live);
-      g.hurt[p] = Math.max(0, g.hurt[p] - dt);
       const power = g.magnet[p] > t ? `Magnet ${Math.ceil(g.magnet[p] - t)}s` : g.double[p] > t ? `Double ${Math.ceil(g.double[p] - t)}s` : '';
       if (!duel || !p) hud.p('h', p, g.said[p].until > t ? g.said[p].text : t < 25 && next && next.z > -30 ? HINT[next.kind]! : power || (!duel && g.combo[p] >= 3 ? `×${(1 + Math.min(20, g.combo[p]) / 10).toFixed(1)}` : ''));
     }
@@ -235,14 +176,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
 
     world.drive(move, g.dist, dt);
     const rush = Math.min(1, Math.max(0, t / ROUND) * 0.9 + (hard - 1) * 0.15); // how far into its top speed this run is
-    wind.forEach((w, i) => { if ((w.z += move * 2.2) > 9) { w.z = FAR * (0.4 + 0.6 * Math.random()); w.x = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 8); w.y = 0.6 + Math.random() * 6; } air.place(i, w.x, w.y, w.z, 1 + rush * 3); air.fade(i, Math.max(0, rush - 0.25) * 0.3); });
-    air.commit();
-    // The camera runs with you: it leans into your lean, sinks a little in a slide, and the view widens as the pace picks up.
-    const lead = players[0], sway = n === 1 ? lead.steer * 0.9 : 0, cam = scene.camera;
-    look.x += (sway - look.x) * Math.min(1, dt * 5); look.y += ((isLow(lead) && n === 1 ? -0.5 : 0) - look.y) * Math.min(1, dt * 6);
-    cam.setPosition(look.x * 0.8, 4.4 + look.y + Math.sin(g.dist * 0.9) * 0.035, 8.5); cam.lookAt(look.x * 1.6, 1.6 + look.y * 0.5, -12); cam.rotateLocal(0, 0, -look.x * 2.2);
-    cam.camera!.fov = 55 + Math.min(9, rush * 9);
-    bursts.update(dt);
+    crew.after(dt, { move, speed, dist: g.dist, rush });
     if (duel) { hud('s0', players[0].present ? `🏃 ${duel.names[0]} ${d.scores[0]}` : 'Step into view'); hud('s1', `🎹 ${duel.names[1]} ${d.scores[1]}`); }
     else scoreHud(hud, n, g.scores);
   };
