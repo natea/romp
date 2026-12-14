@@ -9,15 +9,22 @@
 import { Quat, Vec3, type Entity } from 'playcanvas';
 import { hardness } from '../meta.ts';
 import { sim } from '../pose.ts';
-import { backdrop, clippable, fitted, flat, instanced, node, setClip, shapes, show, tint } from '../engine.ts';
+import { backdrop, clippable, fitted, flat, node, setClip, shapes, show, tint } from '../engine.ts';
+import { faceOf, fleshLook, juice as makeJuice, type Inside } from '../juice.ts';
 import { H, PLAYER_COLORS, bestLine, bursts as makeBursts, chordQuest, comboText, divider, hands as makeHands, hitSound, hitStop, music, round, say, scoreHud, segDist, sfx, swept, zoneHalf, zoneX, type Game, type StageHand } from '../kit.ts';
 
 const R = 0.75, GRAVITY = -9, FRENZY = 10, FINALE = 4.5, DEG = 180 / Math.PI;
 const SLICE_SPEED = 5, CRIT_SPEED = 12.5; // stage units/s a hand must move to cut, and to cut hard — tune on device
-const FRUIT = [
-  { url: 'apple', flesh: '#fef9c3', size: 2 }, { url: 'orange', flesh: '#fdba74', size: 2 }, { url: 'watermelon', flesh: '#fb7185', size: 2.6 },
-  { url: 'pear', flesh: '#fef08a', size: 2.2 }, { url: 'lemon', flesh: '#fef9c3', size: 1.8 }, { url: 'coconut', flesh: '#fafafa', size: 2 },
-  { url: 'pineapple', flesh: '#fde047', size: 2.8 }, { url: 'strawberry', flesh: '#fda4af', size: 1.7 },
+// Each fruit's inside: flesh, rind, pith and pips, and the colour of its juice (see src/juice.ts).
+const FRUIT: ({ url: string; size: number } & Inside)[] = [
+  { url: 'apple', size: 2, flesh: '#fff1c2', rind: '#c81e2c', pith: '#fff1c2', seed: '#3b1d0c', juice: '#f6e05e', style: 1, rindW: 0.035, pithW: 0 },
+  { url: 'orange', size: 2, flesh: '#ff9418', rind: '#f26b00', pith: '#fff0d4', seed: '#fff0d4', juice: '#ff8a00', style: 2, rindW: 0.04, pithW: 0.05 },
+  { url: 'watermelon', size: 2.6, flesh: '#ff2d55', rind: '#16602a', pith: '#e9f7c9', seed: '#1a0d0a', juice: '#ff1f4b', style: 3, rindW: 0.05, pithW: 0.07 },
+  { url: 'pear', size: 2.2, flesh: '#fbf1bf', rind: '#9ac23c', pith: '#fbf1bf', seed: '#3b1d0c', juice: '#d9e85a', style: 1, rindW: 0.035, pithW: 0 },
+  { url: 'lemon', size: 1.8, flesh: '#ffe23a', rind: '#ffcf00', pith: '#fffbe2', seed: '#fffbe2', juice: '#ffe600', style: 2, rindW: 0.04, pithW: 0.05 },
+  { url: 'coconut', size: 2, flesh: '#ffffff', rind: '#5c3418', pith: '#dfe9f2', seed: '#000000', juice: '#e8dcc4', style: 6, rindW: 0.07, pithW: 0 },
+  { url: 'pineapple', size: 2.8, flesh: '#ffd02a', rind: '#b77a12', pith: '#fff2a8', seed: '#000000', juice: '#ffc400', style: 4, rindW: 0.05, pithW: 0 },
+  { url: 'strawberry', size: 1.7, flesh: '#ff3d5e', rind: '#d80f2e', pith: '#ffd0da', seed: '#ffe066', juice: '#ff1744', style: 5, rindW: 0.03, pithW: 0 },
 ];
 const RULES = {
   '': { length: 60, lives: 0, bombs: true, powers: true, finale: true, gravity: 1, music: 'arcade' },
@@ -30,7 +37,7 @@ type Power = keyof typeof POWERS;
 const v = new Vec3(), q = new Quat(), turn = new Quat();
 
 type Kind = 'fruit' | 'star' | 'bomb' | 'power';
-type Half = { obj: Entity; nx: number; ny: number; x: number; y: number; vx: number; vy: number };
+type Half = { obj: Entity; face: ReturnType<typeof faceOf>; nx: number; ny: number; x: number; y: number; vx: number; vy: number };
 type Piece = {
   state: 'off' | 'wait' | 'whole' | 'cut'; kind: Kind; flesh: string; power: Power; zone: number; wait: number; x: number; y: number; vx: number; vy: number; spin: number; age: number; rx: number; ry: number;
   whole: Entity; halo: Entity | null; halves: Half[]; along: Vec3; base: Quat;
@@ -63,16 +70,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     Promise.all(FRUIT.map((f) => fitted(`/assets/food/${f.url}.glb`, R * f.size))), fitted('/assets/kit/bomb.glb', R * 2.1), fitted('/assets/kit/star.glb', R * 1.8), fitted('/assets/food/banana.glb', R * 2.4),
   ]);
   backdrop(scene, 'dojo');
-  // Juice stays on the wall: every cut leaves a stain and a few drops that soak away over some seconds.
-  const SPLATS = 72, stains = instanced(scene.root, shapes.blob(1), SPLATS, 0.999), wet = Array.from({ length: SPLATS }, () => ({ life: 0, x: 0, y: 0, size: 0 }));
-  let nextStain = 0;
-  const splat = (x: number, y: number, hex: string, big: boolean) => {
-    for (let k = 0; k < (big ? 5 : 3); k++) {
-      const i = (nextStain = (nextStain + 1) % SPLATS), a = Math.random() * 6.28, far = k ? 0.5 + Math.random() * (big ? 1.5 : 1) : 0;
-      Object.assign(wet[i], { life: 1, x: x + Math.cos(a) * far, y: y + Math.sin(a) * far - (k ? 0.15 : 0), size: k ? 0.12 + Math.random() * 0.2 : (big ? 0.95 : 0.7) + Math.random() * 0.25 });
-      stains.paint(i, hex);
-    }
-  };
+  const juice = makeJuice(scene.root), insides = FRUIT.map((f) => fleshLook(f));
   const haloMesh = shapes.ring(1.05, 1.3, 40), haloLook = flat('#ffffff', { opacity: 0.85 });
   const add = (e: Entity) => { scene.root.addChild(e); e.enabled = false; return e; };
 
@@ -84,10 +82,10 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     // Each half is the whole model again, with its own material clipped by its own plane.
     const halves = kind !== 'fruit' ? [] : [0, 1].map(() => {
       const obj = add(fruit[type].clone() as Entity);
-      clippable(obj, FRUIT[type].flesh);
-      return { obj, nx: 0, ny: 0, x: 0, y: 0, vx: 0, vy: 0 };
+      clippable(obj, insides[type]);
+      return { obj, face: faceOf(obj, R * FRUIT[type].size * 0.42), nx: 0, ny: 0, x: 0, y: 0, vx: 0, vy: 0 };
     });
-    return { state: 'off', kind, flesh: FRUIT[type].flesh, power: 'frenzy', zone: 0, wait: 0, x: 0, y: 0, vx: 0, vy: 0, spin: 0, age: 0, rx: 0, ry: 0, whole, halo, halves, along: new Vec3(), base: new Quat() };
+    return { state: 'off', kind, flesh: FRUIT[type].juice, power: 'frenzy', zone: 0, wait: 0, x: 0, y: 0, vx: 0, vy: 0, spin: 0, age: 0, rx: 0, ry: 0, whole, halo, halves, along: new Vec3(), base: new Quat() };
   });
   // The finale: one giant melon per zone (one between you, as a team) that takes every hit you can land before it bursts.
   const melons = (rules.finale ? (team ? [0] : Array.from({ length: n }, (_, p) => zoneX(n, p))) : []).map((x) => {
@@ -237,8 +235,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
         // Apart from the first frame (a gap you can see), thrown clear of each other, and gone only when they have fallen out of sight.
         Object.assign(half, { x: pc.x + half.nx * 0.16, y: pc.y + half.ny * 0.16, vx: pc.vx + half.nx * fling, vy: Math.max(pc.vy * 0.4, 0) + half.ny * fling + 2.5 });
       });
-      bursts.burst(pc.x, pc.y, 0.5, pc.flesh, crit ? 26 : 14, crit ? 9 : 6);
-      splat(pc.x, pc.y, pc.flesh, crit);
+      juice.cut(pc.x, pc.y, pc.along.x, pc.along.y, pc.flesh, crit, R * FRUIT[0].size * 0.5);
     };
     at.forEach((h, i) => {
       const chain = g.chain[i];
@@ -286,10 +283,10 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
         half.obj.setLocalRotation(q.copy(turn.setFromAxisAngle(pc.along, (k ? open : -open) * DEG)).mul(pc.base));
         v.set(half.nx * cos, half.ny * cos, -sin); // the plane's normal, swung with the half
         setClip(half.obj, v.x, v.y, v.z, -(v.x * half.x + v.y * half.y));
+        half.face.set(half.x, half.y, pc.along.x, pc.along.y);
       });
     }
-    wet.forEach((w, i) => { if (w.life > 0) w.life -= real / 6; stains.place(i, w.x, w.y - (1 - w.life) * 0.25, -19, w.size); stains.fade(i, Math.max(0, Math.min(0.5, w.life * 0.9))); }); // they run a little as they dry
-    stains.commit();
+    juice.update(real);
     bursts.update(real);
     passed(total());
     music.intensity(mode === 'zen' ? 0.35 : frenzy || ending ? 1 : 0.3 + Math.max(g.combo[0], g.combo[1]) / 16);

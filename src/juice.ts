@@ -1,0 +1,169 @@
+// Slice's look at the moment of the cut: the inside of a fruit, and the juice that flies out of it.
+//
+// The cut face. A cut half is the whole model clipped by a plane; what shows through the cut is the model's own
+// inside (its back faces). This material paints that inside as if it were the flat face of the cut: for each pixel it
+// finds where the view ray meets the cut plane, and draws rind, pith, flesh and seeds there, in the plane's own
+// coordinates. How deep the shell lies behind the plane says how near the outline a pixel is, so the rind follows the
+// fruit's real outline whatever its shape.
+//
+// The juice. Three things, each one draw call: beads of juice thrown along the swing (round, glossy, falling), a
+// splash on the wall that lands where the beads went and soaks away in a couple of seconds, and a white-hot line
+// across the fruit for the instant of the cut.
+import { BLEND_ADDITIVEALPHA, BLEND_NORMAL, BUFFER_DYNAMIC, CULLFACE_FRONT, CULLFACE_NONE, Color, Entity, Mesh, MeshInstance, SEMANTIC_ATTR12, SEMANTIC_ATTR13, SEMANTIC_ATTR14, SEMANTIC_POSITION, ShaderMaterial, TYPE_FLOAT32, VertexBuffer, VertexFormat, type GraphNode } from 'playcanvas';
+import { app, own } from './engine.ts';
+
+const linear = (hex: string) => { const c = new Color().fromString(hex); return [c.r, c.g, c.b].map((s) => (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4)); };
+
+// What the inside of each fruit looks like. `style`: 1 pips (apple, pear) · 2 segments (citrus) · 3 seeds in a ring
+// (watermelon) · 4 a core (pineapple) · 5 a pale heart and pips at the edge (strawberry) · 6 milk (coconut).
+export type Inside = { flesh: string; rind: string; pith: string; seed: string; juice: string; style: number; rindW: number; pithW: number };
+export function fleshLook(o: Inside) {
+  const m = new ShaderMaterial({
+    uniqueName: `slice-flesh-${o.style}`,
+    attributes: { vertex_position: SEMANTIC_POSITION },
+    vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec3 vW;
+      void main(void) { vec4 w = matrix_model * vec4(vertex_position, 1.0); vW = w.xyz; gl_Position = matrix_viewProjection * w; }`,
+    fragmentGLSL: `#include "gammaPS"
+      varying vec3 vW; uniform vec4 uClip; uniform vec3 uCenter; uniform vec3 uAxis; uniform float uR;
+      uniform vec3 uFlesh; uniform vec3 uRind; uniform vec3 uPith; uniform vec3 uSeed; uniform vec2 uBands;
+      float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
+      float seed(vec2 uv, vec2 at, vec2 dir, vec2 size) { vec2 q = uv - at; q = vec2(dot(q, dir), dot(q, vec2(-dir.y, dir.x))); q.y *= 1.0 + 0.9 * smoothstep(-size.x, size.x, q.x); return smoothstep(1.0, 0.8, length(q / size)); }
+      void main(void) {
+        float d = dot(vW, uClip.xyz) + uClip.w;
+        if (d < 0.0) discard;
+        vec3 n = uClip.xyz;
+        float zp = abs(n.z) > 0.08 ? -(n.x * vW.x + n.y * vW.y + uClip.w) / n.z : vW.z;
+        vec3 q = vec3(vW.xy, zp) - uCenter, b = normalize(cross(n, uAxis) + vec3(1e-5));
+        vec2 uv = vec2(dot(q, uAxis), dot(q, b)) / uR; float rr = length(uv), ang = atan(uv.y, uv.x);
+        float edge = d * d / (2.0 * uR) / uR ; // how far in from the outline, in radii
+        vec3 c = uFlesh * (1.12 - 0.28 * smoothstep(0.0, 1.05, rr));
+        ${o.style === 1 ? `c = mix(c, uFlesh * 0.9 + uSeed * 0.04, smoothstep(0.36, 0.33, rr) * 0.6); // the core
+        for (int k = 0; k < 5; k++) { float a = float(k) * 1.2566 + 0.3; vec2 dir = vec2(cos(a), sin(a)); c = mix(c, uSeed, seed(uv, dir * 0.19, dir, vec2(0.11, 0.055))); }` : ''}
+        ${o.style === 2 ? `float seg = abs(fract(ang / 6.2832 * 10.0) - 0.5) * 2.0; c *= 0.92 + 0.16 * smoothstep(0.2, 0.9, seg);
+        c = mix(c, uPith, smoothstep(0.92, 1.0, seg) * smoothstep(0.08, 0.2, rr)); c = mix(c, uPith, smoothstep(0.1, 0.07, rr));
+        c += uFlesh * 0.12 * smoothstep(0.6, 1.0, hash(floor(vec2(rr * 14.0, ang * 9.0)))); // the little juice sacs` : ''}
+        ${o.style === 3 ? `c = mix(c, uFlesh * 1.12, smoothstep(0.6, 0.2, rr) * 0.5);
+        for (int k = 0; k < 9; k++) { float a = float(k) * 0.6981 + 0.2 + 0.25 * sin(float(k) * 3.7); vec2 dir = vec2(cos(a), sin(a)); c = mix(c, uSeed, seed(uv, dir * (0.5 + 0.08 * sin(float(k) * 5.1)), dir, vec2(0.085, 0.045))); }` : ''}
+        ${o.style === 4 ? `c = mix(c, uPith, smoothstep(0.24, 0.2, rr)); c *= 0.93 + 0.1 * smoothstep(0.3, 0.9, abs(fract(ang / 6.2832 * 16.0) - 0.5) * 2.0);` : ''}
+        ${o.style === 5 ? `c = mix(c, uPith, smoothstep(0.5, 0.32, length(uv * vec2(0.62, 1.0)))); c = mix(c, uFlesh * 1.15, smoothstep(0.2, 0.08, abs(rr - 0.62)) * 0.25);
+        vec2 cell = floor(vec2(ang * 3.0, rr * 9.0)); c = mix(c, uSeed, step(0.55, hash(cell)) * smoothstep(0.8, 0.86, rr) * smoothstep(0.07, 0.03, length(fract(vec2(ang * 3.0, rr * 9.0)) - 0.5)));` : ''}
+        ${o.style === 6 ? `c = mix(c, uPith, smoothstep(0.62, 0.5, rr) * 0.7);` : ''}
+        c += vec3(0.09) * step(0.96, hash(floor(uv * 34.0))); // wet: a few cells catch the light
+        c = mix(c, uPith, smoothstep(uBands.x + uBands.y + 0.01, uBands.x + uBands.y - 0.01, edge) * step(0.001, uBands.y));
+        c = mix(c, uRind, smoothstep(uBands.x + 0.01, uBands.x - 0.01, edge));
+        gl_FragColor = vec4(gammaCorrectOutput(c), 1.0);
+      }`,
+  });
+  m.cull = CULLFACE_FRONT;
+  m.setParameter('uFlesh', linear(o.flesh)); m.setParameter('uRind', linear(o.rind)); m.setParameter('uPith', linear(o.pith)); m.setParameter('uSeed', linear(o.seed)); m.setParameter('uBands', [o.rindW, o.pithW]);
+  m.setParameter('uCenter', [0, 0, 0]); m.setParameter('uAxis', [1, 0, 0]); m.setParameter('uR', 1);
+  m.update();
+  return own(m);
+}
+// Each half's own centre and axis for its lining (a mesh instance keeps the very array it is given, so one per half).
+export function faceOf(obj: Entity, r: number) {
+  const center = new Float32Array(3), axis = new Float32Array([1, 0, 0]);
+  const parts = (obj.findComponents('render') as unknown as { entity: Entity; meshInstances: MeshInstance[] }[]).filter((c) => c.entity.name === 'lining').flatMap((c) => c.meshInstances);
+  for (const mi of parts) { mi.setParameter('uCenter', center); mi.setParameter('uAxis', axis); mi.setParameter('uR', r); }
+  return { set(x: number, y: number, ax: number, ay: number) { center[0] = x; center[1] = y; axis[0] = ax; axis[1] = ay; } };
+}
+
+// ---- sprites: many small flat things in one draw, each with a place, a size, a turn, a stretch and a colour ------------
+function sprites(parent: GraphNode, mesh: Mesh, count: number, fragment: string, additive: boolean) {
+  const m = new ShaderMaterial({
+    uniqueName: `slice-sprite-${fragment.length}`,
+    attributes: { vertex_position: SEMANTIC_POSITION, aPlace: SEMANTIC_ATTR12, aColor: SEMANTIC_ATTR13, aTurn: SEMANTIC_ATTR14 },
+    vertexGLSL: `attribute vec3 vertex_position; attribute vec4 aPlace; attribute vec4 aColor; attribute vec4 aTurn;
+      uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec4 vColor; varying vec2 vAt;
+      void main(void) { vColor = aColor; vAt = vertex_position.xy; vec2 p = vertex_position.xy * aTurn.zw * aPlace.w; p = vec2(p.x * aTurn.x - p.y * aTurn.y, p.x * aTurn.y + p.y * aTurn.x);
+        gl_Position = matrix_viewProjection * matrix_model * vec4(vec3(p, 0.0) + aPlace.xyz, 1.0); }`,
+    fragmentGLSL: `#include "gammaPS"
+      varying vec4 vColor; varying vec2 vAt;
+      void main(void) { ${fragment} }`,
+  });
+  m.blendType = additive ? BLEND_ADDITIVEALPHA : BLEND_NORMAL; m.depthWrite = false; m.cull = CULLFACE_NONE; m.update();
+  own(m);
+  const format = new VertexFormat(app.graphicsDevice, [{ semantic: SEMANTIC_ATTR12, components: 4, type: TYPE_FLOAT32 }, { semantic: SEMANTIC_ATTR13, components: 4, type: TYPE_FLOAT32 }, { semantic: SEMANTIC_ATTR14, components: 4, type: TYPE_FLOAT32 }]);
+  const data = new Float32Array(count * 12), buffer = own(new VertexBuffer(app.graphicsDevice, format, count, { usage: BUFFER_DYNAMIC, data: data.buffer as ArrayBuffer }));
+  const mi = new MeshInstance(mesh, m);
+  mi.setInstancing(buffer);
+  const e = new Entity();
+  e.addComponent('render', { meshInstances: [mi], castShadows: false, receiveShadows: false });
+  parent.addChild(e);
+  return {
+    set(i: number, x: number, y: number, z: number, size: number, angle: number, sx: number, sy: number, rgb: number[], alpha: number) {
+      data.set([x, y, z, size, rgb[0], rgb[1], rgb[2], alpha, Math.cos(angle), Math.sin(angle), sx, sy], i * 12);
+    },
+    hide(i: number) { data[i * 12 + 3] = 0; },
+    commit() { buffer.setData(data.buffer as ArrayBuffer); },
+  };
+}
+function meshOf(positions: number[], indices: number[]) {
+  const m = new Mesh(app.graphicsDevice);
+  m.setPositions(positions); m.setIndices(indices); m.update();
+  return own(m);
+}
+const disc = (segments: number) => { const p = [0, 0, 0], idx: number[] = []; for (let k = 0; k <= segments; k++) { const a = (k / segments) * Math.PI * 2; p.push(Math.cos(a), Math.sin(a), 0); if (k) idx.push(0, k, k + 1); } return meshOf(p, idx); };
+// A splash: a wobbly body thrown forward (+x), with spikes and runs out of it, mostly forward.
+const splash = () => {
+  const N = 72, p = [0, 0, 0], idx: number[] = [], spikes = Array.from({ length: 9 }, (_, k) => ({ a: (k / 9) * Math.PI * 2 + Math.sin(k * 7.3) * 0.25, len: 0.35 + 0.45 * Math.abs(Math.sin(k * 3.1)) }));
+  for (let k = 0; k <= N; k++) {
+    const a = (k / N) * Math.PI * 2;
+    let r = 0.62 + 0.06 * Math.sin(a * 5 + 1) + 0.04 * Math.sin(a * 11);
+    for (const s of spikes) { const dA = Math.atan2(Math.sin(a - s.a), Math.cos(a - s.a)); r += s.len * Math.max(0, 1 - Math.abs(dA) / 0.13) ** 2 * (Math.cos(s.a) > 0 ? 1.4 : 0.8); }
+    p.push(Math.cos(a) * r * 1.0, Math.sin(a) * r * 0.82, 0);
+    if (k) idx.push(0, k, k + 1);
+  }
+  return meshOf(p, idx);
+};
+
+// Juice colours are the flesh at its most vivid; the wall is warm and dark, so they are never pale.
+export function juice(parent: GraphNode) {
+  const BEADS = 220, SPLATS = 36, LINES = 6;
+  const beads = sprites(parent, disc(16), BEADS,
+    `float l = length(vAt); vec3 c = vColor.rgb * (1.1 - 0.45 * smoothstep(0.45, 1.0, l)) + vec3(1.0) * smoothstep(0.38, 0.05, length(vAt - vec2(-0.32, 0.36))) * 0.85; gl_FragColor = vec4(gammaCorrectOutput(c), vColor.a * smoothstep(1.0, 0.86, l));`, false);
+  const splats = sprites(parent, splash(), SPLATS,
+    `float l = length(vAt * vec2(1.0, 1.2)); vec3 c = vColor.rgb * mix(1.12, 0.72, smoothstep(0.2, 0.9, l)); gl_FragColor = vec4(gammaCorrectOutput(c), vColor.a);`, false);
+  const lines = sprites(parent, meshOf([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], [0, 1, 2, 0, 2, 3]), LINES,
+    `float across = 1.0 - abs(vAt.y * 2.0), along = 1.0 - abs(vAt.x * 2.0); float core = smoothstep(0.0, 0.7, across) * smoothstep(0.0, 0.5, along); gl_FragColor = vec4(gammaCorrectOutput(mix(vColor.rgb, vec3(1.0), core)), core * vColor.a);`, true);
+  const bead = Array.from({ length: BEADS }, () => ({ life: 0, max: 1, x: 0, y: 0, vx: 0, vy: 0, size: 0, rgb: [1, 1, 1] }));
+  const splat = Array.from({ length: SPLATS }, () => ({ life: 0, x: 0, y: 0, size: 0, angle: 0, stretch: 1, rgb: [1, 1, 1] }));
+  const line = Array.from({ length: LINES }, () => ({ life: 0, x: 0, y: 0, angle: 0, len: 0 }));
+  let nb = 0, ns = 0, nl = 0;
+  // A cut at (x, y) by a swing heading (ax, ay); `big` for a hard cut.
+  const cut = (x: number, y: number, ax: number, ay: number, hex: string, big: boolean, r: number) => {
+    const rgb = linear(hex), heading = Math.atan2(ay, ax);
+    Object.assign(line[(nl = (nl + 1) % LINES)], { life: 1, x, y, angle: heading, len: r * (big ? 4.2 : 3.4) });
+    for (let k = 0; k < (big ? 34 : 22); k++) { // thrown mostly along the swing, some sprayed out to the sides with the halves
+      const b = bead[(nb = (nb + 1) % BEADS)], side = Math.random() < 0.3, a = heading + (side ? (Math.random() < 0.5 ? 1 : -1) * (1.2 + Math.random() * 0.6) : (Math.random() - 0.5) * 0.9), v = (big ? 7 : 5) * (0.35 + Math.random() * 0.9);
+      Object.assign(b, { life: 1, max: 0.45 + Math.random() * 0.45, x: x + (Math.random() - 0.5) * r * 0.6, y: y + (Math.random() - 0.5) * r * 0.6, vx: Math.cos(a) * v, vy: Math.sin(a) * v + 1.5, size: (0.05 + Math.random() * 0.09) * (k < 6 ? 1.6 : 1), rgb });
+    }
+    const n = big ? 3 : 2; // the main splash just past the fruit, then smaller ones further along the swing
+    for (let k = 0; k < n; k++) {
+      const s = splat[(ns = (ns + 1) % SPLATS)], far = k ? r * (0.9 + k * 0.6 + Math.random() * 0.4) : r * 0.25;
+      Object.assign(s, { life: 1, x: x + Math.cos(heading) * far + (Math.random() - 0.5) * 0.3, y: y + Math.sin(heading) * far + (Math.random() - 0.5) * 0.3, size: k ? r * (0.35 + Math.random() * 0.2) : r * (big ? 1.25 : 1.05), angle: heading + (k ? Math.random() * 6.28 : (Math.random() - 0.5) * 0.4), stretch: k ? 1 : 1.25, rgb });
+    }
+  };
+  const update = (dt: number) => {
+    bead.forEach((b, i) => {
+      if (b.life <= 0) return beads.hide(i);
+      b.life -= dt / b.max; b.vy -= 13 * dt; b.vx *= 1 - dt * 0.8; b.x += b.vx * dt; b.y += b.vy * dt;
+      const k = Math.max(0, b.life), sp = Math.hypot(b.vx, b.vy);
+      beads.set(i, b.x, b.y, 0.6, b.size * (0.4 + 0.6 * k), Math.atan2(b.vy, b.vx), 1 + Math.min(1.2, sp * 0.06), 1, b.rgb, Math.min(1, k * 3));
+    });
+    splat.forEach((s, i) => {
+      if (s.life <= 0) return splats.hide(i);
+      s.life -= dt / 2.2;
+      const k = Math.max(0, s.life), grow = 0.35 + ((1 - k) * 2.2) / 0.1; // in at once (a slap), then soaking away
+      splats.set(i, s.x, s.y - (1 - k) * 0.18, -19, s.size * Math.min(1, grow), s.angle, s.stretch, 1, s.rgb, 0.78 * Math.min(1, k * 2.4));
+    });
+    line.forEach((l, i) => {
+      if (l.life <= 0) return lines.hide(i);
+      l.life -= dt / 0.16;
+      const k = Math.max(0, l.life);
+      lines.set(i, l.x, l.y, 1.2, 1, l.angle, l.len * (1.15 - 0.15 * k), 0.16 * k + 0.02, [1, 0.95, 0.85], k);
+    });
+    beads.commit(); splats.commit(); lines.commit();
+  };
+  return { cut, update };
+}

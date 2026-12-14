@@ -204,10 +204,15 @@ export const instantiate = async (url: string) => { const asset = await glb(url)
 // is what you see when you look into the cut — flat in `flesh`. That fills the cut with exactly the fruit's own
 // outline, whatever its shape and however it tumbles; no separate cap to size, place or z-fight.
 const CLIP = ['uniform vec4 uClip;', 'if (dot(vPositionW, uClip.xyz) + uClip.w < 0.0) discard;'];
-export function clippable(e: Entity, flesh: string) {
-  const inside = own(new StandardMaterial());
-  inside.useLighting = false; inside.useSkybox = false; inside.diffuse = color('#000000'); inside.emissive = color(flesh); inside.cull = CULLFACE_FRONT;
-  for (const m of [inside]) { m.shaderChunksVersion = CHUNKAPI_2_8; m.getShaderChunks(SHADERLANGUAGE_GLSL).set('litUserDeclarationPS', CLIP[0]); m.getShaderChunks(SHADERLANGUAGE_GLSL).set('litUserMainStartPS', CLIP[1]); m.update(); }
+// `flesh` may instead be a material of the game's own for the inside (it must cull front faces and discard by uClip itself).
+export function clippable(e: Entity, flesh: string | Material) {
+  let inside = flesh as Material;
+  if (typeof flesh === 'string') {
+    const m = own(new StandardMaterial());
+    m.useLighting = false; m.useSkybox = false; m.diffuse = color('#000000'); m.emissive = color(flesh); m.cull = CULLFACE_FRONT;
+    m.shaderChunksVersion = CHUNKAPI_2_8; m.getShaderChunks(SHADERLANGUAGE_GLSL).set('litUserDeclarationPS', CLIP[0]); m.getShaderChunks(SHADERLANGUAGE_GLSL).set('litUserMainStartPS', CLIP[1]); m.update();
+    inside = m;
+  }
   for (const render of [...(e.findComponents('render') as unknown as { meshInstances: MeshInstance[] }[])]) {
     const lining: MeshInstance[] = [];
     for (const mi of render.meshInstances) {
