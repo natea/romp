@@ -154,6 +154,8 @@ th { color: var(--ink-dim); font-weight: 500; font-size: 1rem; } td.lead, .lead 
   -webkit-mask: radial-gradient(circle, #000 0 15%, transparent 16% 60%, #000 62%); mask: radial-gradient(circle, #000 0 15%, transparent 16% 60%, #000 62%);
   box-shadow: 0 0 2rem var(--cyan); }
 
+.wake { position: fixed; right: 1.4rem; bottom: 1rem; z-index: 20; padding: 0.4rem 1.1rem; border-radius: 1.2rem; font-size: 1.15rem; color: var(--ink-soft); background: var(--panel); border: 1px solid var(--panel-line); pointer-events: none; }
+
 /* ---- In-game HUD ---- */
 .stage { position: fixed; inset: 0; margin: auto; width: min(100vw, 100vh * 16 / 9); height: min(100vh, 100vw * 9 / 16); cursor: pointer; }
 .hud { position: absolute; top: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; text-shadow: 0 0.2rem 0 rgba(0, 0, 0, 0.45); pointer-events: none; }
@@ -169,6 +171,35 @@ th { color: var(--ink-dim); font-weight: 500; font-size: 1rem; } td.lead, .lead 
 .pops span { position: absolute; opacity: 0; font-weight: 700; font-size: 2.3rem; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 0.42rem rgba(20, 9, 58, 0.92); text-shadow: 0 0.22rem 0 rgba(0, 0, 0, 0.45); }
 .hud.hint { top: 6.4rem; font-size: 1.9rem; padding: 0.1rem 1.2rem; border-radius: 1.5rem; background: rgba(255, 255, 255, 0.92); color: #14093a; text-shadow: none; }
 .hud.hint.solo { left: 50%; transform: translateX(-50%); top: 7.6rem; } .hud.hint.p1 { left: 2rem; } .hud.hint.p2 { right: 2rem; }
+
+/* ---- The MIDI piano across the top, and the chord to play. With a piano connected the HUD moves down to make room. ---- */
+.piano { position: absolute; z-index: 1; inset: 0 0 auto; height: 6.5rem; background: #14093a; border-bottom: 0.25rem solid var(--violet); pointer-events: none; }
+.piano i { position: absolute; top: 0; font-style: normal; border-radius: 0 0 0.3rem 0.3rem; }
+.piano .white { width: calc(100% / 52); height: 100%; background: #f5f3ff; border: 0.08rem solid #6b6396; border-top: 0; display: flex; align-items: flex-end; justify-content: center; font-size: 0.95rem; font-weight: 600; color: #6b6396; }
+.piano .black { z-index: 1; width: calc(100% / 52 * 0.62); height: 62%; margin-left: calc(100% / 52 * -0.31); background: #14093a; }
+.piano .want { background: var(--yellow); }
+.piano .on { background: var(--orange); color: #14093a; }
+.stage:has(.chord[data-state='hit']) .piano .on { background: #22c55e; }
+.with-piano .hud:not(.flash, .big, .banner) { margin-top: 6.5rem; }
+.piano-status { max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hud.chord { right: 2rem; min-width: 14rem; padding: 0.5rem 1.4rem 1.2rem; border-radius: 1.6rem; text-align: center; line-height: 1.1; background: rgba(18, 10, 46, 0.88); border: 0.25rem solid var(--yellow); display: flex; flex-direction: column; overflow: hidden; }
+.hud.chord.duo { top: 10.4rem; }
+.hud.chord[data-state='off'] { display: none; }
+.hud.chord small { font-size: 1.3rem; color: var(--ink-soft); } .hud.chord b { font-size: 6rem; line-height: 1; white-space: nowrap; } .hud.chord span { font-size: 1.7rem; color: var(--yellow); }
+.hud.chord i { position: absolute; left: 0; bottom: 0; width: 100%; height: 0.7rem; background: var(--yellow); transform-origin: left; }
+.hud.chord[data-state='hit'] { border-color: var(--lime); } .hud.chord[data-state='hit'] :is(b, span) { color: var(--lime); }
+.hud.chord[data-state='miss'] { border-color: var(--ink-dim); } .hud.chord[data-state='miss'] :is(b, span) { color: var(--ink-dim); }
+.hud.chord:not([data-state='ask']) :is(small, i) { visibility: hidden; }
+
+/* ---- Chord Duel: the five chords of the key, laid out as the moves they make, under the musician's score ---- */
+.duel-set { display: grid; grid-template-columns: 9rem 1fr; gap: 0.5rem 0.7rem; align-items: center; } .duel-set b { grid-row: 1 / 3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .duel-set .row { flex-wrap: nowrap; gap: 0.7rem; } .duel-set .seg { gap: 0.1rem; } .duel-set .seg button { padding: 0.4rem 0.75rem; font-size: 1.05rem; white-space: nowrap; }
+.hud.moves { top: 6rem; right: 2rem; width: 38rem; padding: 0.3rem 0.6rem 1rem; border-radius: 1.4rem; overflow: hidden; background: rgba(18, 10, 46, 0.88); border: 0.25rem solid var(--p2); display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
+.moves > b { padding-left: 0.5rem; font-size: 2rem; line-height: 1.3; color: var(--yellow); } .moves > small { padding-right: 0.5rem; font-size: 1.5rem; color: var(--ink-soft); }
+.moves > div { grid-area: 2 / 1 / 3 / 3; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.35rem; }
+.moves span { display: flex; flex-direction: column; align-items: center; padding: 0.15rem 0; border-radius: 0.8rem; font-size: 1.75rem; line-height: 1.15; white-space: nowrap; background: rgba(255, 255, 255, 0.1); }
+.moves .jump { margin-left: 0.5rem; } .moves span small { font-size: 1.3rem; color: var(--ink-soft); } .moves span em { font-size: 1.05rem; font-style: normal; color: var(--ink-soft); }
+.moves :is(.now, .go), .moves :is(.now, .go) :is(small, em) { background: var(--yellow); color: #14093a; text-shadow: none; } .moves .go, .moves .go :is(small, em) { background: var(--lime); }
+.moves > i { position: absolute; left: 0; bottom: 0; width: 100%; height: 0.6rem; background: var(--yellow); transform-origin: left; }
 
 /* ---- Pause ---- */
 .pause { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(10, 6, 28, 0.72); animation: screen-in 250ms ease-out both; }

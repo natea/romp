@@ -1,13 +1,14 @@
 // Sound: CC0 samples (Kenney) for effects, an announcer voice, jingles, and a procedural music engine
 // whose layers come in as `music.intensity` rises — so the soundtrack builds with your combo.
 // Everything is scheduled on the AudioContext clock. Nothing here touches React.
-let ctx: AudioContext | undefined, master: DynamicsCompressorNode, musicBus: GainNode, fxBus: GainNode;
+let ctx: AudioContext | undefined, master: DynamicsCompressorNode, musicBus: GainNode, fxBus: GainNode, duck: GainNode;
 export function audio() {
   if (!ctx) {
     ctx = new AudioContext();
     master = ctx.createDynamicsCompressor(); // stops a big combo of overlapping hits from clipping the TV speakers
     master.connect(ctx.destination);
-    (musicBus = ctx.createGain()).connect(master);
+    (duck = ctx.createGain()).connect(master); // turned down while the piano is being played
+    (musicBus = ctx.createGain()).connect(duck);
     (fxBus = ctx.createGain()).connect(master);
     musicBus.gain.value = 0.5;
   }
@@ -67,6 +68,43 @@ export function sfx(family: string, { vol = 0.8, rate = 1, jitter = 0.08 } = {})
   src.connect(g).connect(fxBus);
   src.start();
   return src.buffer.duration / rate;
+}
+
+// The MIDI piano: a note sounds from the moment its key goes down until it comes up, dying away like a struck string.
+const voices = new Map<number, { out: GainNode; oscs: OscillatorNode[] }>();
+export function pianoDown(note: number, velocity = 0.7) {
+  const c = audio();
+  pianoUp(note); // the same key again, or the same note on a second keyboard
+  if (c.state !== 'running') return; // paused: silent, and nothing saved up to sound on resume
+  const at = c.currentTime, f = hz(note), tone = c.createBiquadFilter(), out = c.createGain(), peak = 0.07 + 0.2 * velocity;
+  tone.type = 'lowpass'; // the hammer: bright at first, mellow straight after
+  tone.frequency.setValueAtTime(Math.min(12000, f * (3 + 5 * velocity)), at);
+  tone.frequency.setTargetAtTime(Math.min(9000, f * 2), at + 0.01, 0.35);
+  out.gain.setValueAtTime(0, at);
+  out.gain.linearRampToValueAtTime(peak, at + 0.006);
+  out.gain.setTargetAtTime(peak * 0.45, at + 0.006, 0.2);
+  out.gain.setTargetAtTime(0, at + 0.6, 2.2);
+  const oscs = ([['triangle', 1, 1], ['sawtooth', 1.001, 0.25], ['sine', 2, 0.3]] as const).map(([type, ratio, level]) => {
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.value = f * ratio; g.gain.value = level;
+    o.connect(g).connect(tone);
+    o.start(at);
+    return o;
+  });
+  tone.connect(out).connect(master);
+  voices.set(note, { out, oscs });
+  duck.gain.cancelScheduledValues(at); // a return to full volume still waiting from the last chord
+  duck.gain.setTargetAtTime(0.35, at, 0.03);
+}
+export function pianoUp(note: number) {
+  const voice = voices.get(note);
+  if (!voice) return;
+  voices.delete(note);
+  const at = audio().currentTime;
+  if (voice.out.gain.cancelAndHoldAtTime) voice.out.gain.cancelAndHoldAtTime(at); else voice.out.gain.cancelScheduledValues(at); // (Firefox has only the latter)
+  voice.out.gain.setTargetAtTime(0, at, 0.09);
+  voice.oscs.forEach((o) => o.stop(at + 0.7));
+  if (!voices.size) duck.gain.setTargetAtTime(1, at + 0.3, 0.4);
 }
 
 // The announcer. Lines queue instead of talking over each other, and the music ducks under her.

@@ -6,24 +6,31 @@ import { grip, perf, players, setPlayers, sim, startPose, track, tuning } from '
 import { DAY_GOAL, load, save, summary, type Session } from './stats.ts';
 import { BADGES, CHALLENGE_XP, STAGES, badgesOf, bestScore, bestStars, dailyChallenges, levelOf, sessionXp, starGoals, starsFor, totalStars, unlockedStage, variantOf, xpOf } from './meta.ts';
 import { loadAudio } from './audio.ts';
+import { connectMidi, onNotes } from './midi.ts';
+import { KEYS, SKILLS } from './duel.ts';
+import { useMidiStatus, usePianoName } from './piano.tsx';
 import { PLAYER_COLORS, Shell, audio, effects, jingle, play, say, sfx, type Playable } from './stage.tsx';
 // The public demo includes two games, loaded on demand.
 const Slice = play(() => import('./games/slice.ts')), Run = play(() => import('./games/run.ts'));
 
 type GameMode = { id: string; name: string; blurb: string }; // id '' is the standard mode
 // `team`: the game knows how to be played by two as one team (a shared score); otherwise two players are always rivals.
-type Game = { id: string; name: string; icon: string; tone: [string, string]; blurb: string; how: string; maxPlayers: 1 | 2; Play: Playable; modes?: GameMode[]; team?: boolean; crew?: boolean }; // crew: two players are ALWAYS one team (there is no versus)
+type Game = { id: string; name: string; icon: string; tone: [string, string]; blurb: string; how: string; maxPlayers: 1 | 2; Play: Playable; modes?: GameMode[]; team?: boolean; crew?: boolean; duel?: boolean }; // crew: two players are ALWAYS one team (there is no versus)
 // The library. A new game = one component + one row here (+ its star goals in meta.ts). maxPlayers 2 only for
 // compact-footprint games (PLAN §3); a wide game is still playable by two through "Take turns".
 const GAMES: Game[] = [
-  { id: 'run', name: 'Run', icon: '🏃', tone: ['#ff8a3d', '#ff3d6e'], blurb: 'Endless runner. Lean, jump, duck.', how: 'Lean left or right to change lane. Jump the barrels and duck the beams. Never run into a crate stack. Grab coins and power-ups in the lanes.', maxPlayers: 2, Play: Run },
+  { id: 'run', duel: true, name: 'Run', icon: '🏃', tone: ['#ff8a3d', '#ff3d6e'], blurb: 'Endless runner. Lean, jump, duck.', how: 'Lean left or right to change lane. Jump the barrels and duck the beams. Never run into a crate stack. Grab coins and power-ups in the lanes.', maxPlayers: 2, Play: Run },
   { id: 'slice', name: 'Slice', icon: '🍉', tone: ['#3ddc84', '#0e9aa7'], blurb: 'Cut the fruit, dodge the bombs.', how: 'Swipe fast through the fruit. One swing through three or more pays extra, and so does a really hard cut. Glowing bananas are power-ups. Never touch a bomb.', maxPlayers: 2, Play: Slice, team: true,
     modes: [{ id: '', name: 'Arcade', blurb: '60 seconds, power-ups, bombs cost points' }, { id: 'classic', name: 'Classic', blurb: 'Three lives. Drop a fruit or hit a bomb and lose one' }, { id: 'zen', name: 'Zen', blurb: '90 calm seconds, no bombs. A good cool-down' }] },
 ];
 const NAMES = Object.fromEntries(GAMES.map((g) => [g.id, g.name]));
 const BADGE_ICON: Record<string, string> = { first: '👟', explorer: '🧭', century: '💯', double: '🔥', streak3: '📅', streak7: '🗓️', streak30: '⚡', stars10: '⭐', stars20: '🌟', stars30: '🌌', flawless: '💎', summit: '🏔️', five: '🖐️', level5: '💪', level10: '🏅', early: '🌅', runner: '🏁' };
 
-const MODES = { solo: 'Solo', together: 'Together', turns: 'Take turns' } as const;
+const MODES = { solo: 'Solo', together: 'Together', turns: 'Take turns', duel: '🎹 Duel' } as const;
+// Chord Duel: one person runs, the other plays the piano; then they swap. Each round's two scores are [runner, musician].
+const DUEL_HOW = ['Both of you meet the same obstacles. One runs, one plays what the screen shows', 'In C, single notes: C is the middle lane, B left, D right. D♯ jumps, B♭ ducks', 'The runner moves the moment you play: time your jumps and ducks', 'Do well and it moves on, a little faster for both. Then swap seats'];
+const choice = (names: string[], at: number, pick: (k: number) => void) => <div className="seg">{names.map((name, k) => <button key={name} aria-pressed={at === k} onClick={() => pick(k)}>{name}</button>)}</div>;
+const PACES = ['Gentle', 'Normal', 'Fast'];
 type Mode = keyof typeof MODES;
 type Reward = { stars: number; xp: number; newBest: boolean; levelUp: number; badges: string[]; challenges: string[] };
 type Round = { game: Game; stage: number; mode: string; turn: number; scores: number[]; points: number[]; rewards: Reward[]; notes: string[][] };
@@ -124,11 +131,23 @@ function Confetti() {
 // shifts the palm a little, and that must not slide you off the button you were aiming at.
 const DWELL = 1500, STICKY = 40, BLIND_AFTER = 4000;
 const pressMode = () => { try { return localStorage.getItem('romp.press') === 'hold' ? 'hold' : 'fist'; } catch { return 'fist'; } };
+//
+// Hands on a mouse or a piano are in view too, and curled fingers or a hand at rest would press whatever card they happen
+// to be over. So using either puts the pointer to sleep, until a hand is raised well above the shoulders for a moment.
+// A touch does not: you tap Start on the tablet, step back, and point.
+const WAKE = 300; // ms a hand must stay raised
+let asleep = false;
+if (!sim) { // in ?sim the mouse is the hand
+  const sleep = () => { asleep = true; };
+  for (const type of ['pointerdown', 'pointermove'] as const)
+    addEventListener(type, (e) => { if (e.pointerType === 'mouse' && (type === 'pointerdown' || Math.abs(e.movementX) + Math.abs(e.movementY) > 3)) sleep(); });
+  onNotes(sleep);
+}
 function HandCursor() {
-  const el = useRef<HTMLDivElement>(null);
+  const el = useRef<HTMLDivElement>(null), wake = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const fistMode = pressMode() === 'fist';
-    let raf = 0, target: HTMLButtonElement | null = null, since = 0, last = 0, which = 1, x = NaN, y = NaN, shownAt = 0;
+    let raf = 0, target: HTMLButtonElement | null = null, since = 0, last = 0, which = 1, x = NaN, y = NaN, shownAt = 0, raised = 0;
     // Pressing with a fist, done properly:
     //  · Closing the hand MOVES it — the palm point is built from the wrist and knuckles, and knuckles travel as fingers
     //    curl — so the pointer used to lurch just before the press, sometimes onto the neighbouring button. The pointer
@@ -147,9 +166,17 @@ function HandCursor() {
       const other = 1 - which;
       if (hands[other].seen && (!hands[which].seen || hands[other].y > hands[which].y + 0.3)) which = other;
       grip.hand = which;
-      const hand = hands[which], on = players[0].present && hand.seen;
+      const hand = hands[which], seen = players[0].present && hand.seen;
+      raised = asleep && seen && hand.y > tuning.handUp ? raised || now : 0;
+      if (raised && now - raised > WAKE) asleep = false;
+      const on = seen && !asleep;
       el.current!.style.display = on ? '' : 'none';
-      if (!on) return void ((x = NaN), (shownAt = 0));
+      wake.current!.style.display = seen && asleep ? '' : 'none';
+      if (!on) { // forget everything, so nothing from before can press when the hand comes back
+        target?.classList.remove('hot');
+        target = null; x = NaN; shownAt = 0; armed = false; openSince = 0; holdUntil = 0; trail.length = 0;
+        return;
+      }
       shownAt ||= now;
       const at = hand, tx = ((at.x + 1) / 2) * innerWidth, ty = ((1 - at.y) / 2) * innerHeight;
       // Gentle when it is nearly there (a hand held over a button must not shiver), quick when there is ground to cover.
@@ -196,7 +223,7 @@ function HandCursor() {
     raf = requestAnimationFrame(loop);
     return () => { cancelAnimationFrame(raf); target?.classList.remove('hot'); grip.want = false; };
   }, []);
-  return <div className="cursor" ref={el} />;
+  return <><div className="cursor" ref={el} style={{ display: 'none' }} /><div className="wake" ref={wake} style={{ display: 'none' }}>✋ Raise a hand to point</div></>;
 }
 
 // Where the camera sees you, without showing the camera: a little frame with a stick figure per player, drawn from
@@ -237,6 +264,12 @@ function Fps() {
   useEffect(() => { const id = setInterval(() => tick((v) => v + 1), 1000); return () => clearInterval(id); }, []);
   return <>tracker {perf.delegate} · {perf.fps.toFixed(0)} fps · {track.lag.toFixed(0)} ms</>;
 }
+// Is the MIDI piano there? Press to ask again after refusing access.
+function PianoStatus() {
+  const status = useMidiStatus(), name = usePianoName();
+  const text = name || { off: 'Connect piano', asking: 'Allow MIDI…', ready: 'Plug in a piano', blocked: 'MIDI blocked', unsupported: 'No MIDI here' }[status];
+  return <button className="ghost piano-status" title={text} onClick={() => void connectMidi()}>🎹 {text}</button>;
+}
 function TrackerDetail() {
   const [, tick] = useState(0);
   useEffect(() => { const id = setInterval(() => tick((v) => v + 1), 500); return () => clearInterval(id); }, []);
@@ -252,8 +285,10 @@ function App() {
   const [who, setWho] = useState([0, 1]); // profile index per player slot
   const [mode, setMode] = useState<Mode>('solo');
   const [fx, setFx] = useState(effects.on);
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState(false), piano = usePianoName() !== '';
   const [coop, setCoop] = useState(true); // two players: one team by default — it is what brings a couple back; rivals by choice
+  const [duelSkill, setDuelSkill] = useState([0, 0]), [duelLevel, setDuelLevel] = useState([0, 0]), [duelPace, setDuelPace] = useState([1, 1]); // per person: what they practise at the piano, the key (one past the last: all of them in turn), and the track's pace (a stage) when they run
+  const duel = mode === 'duel';
   const n = mode === 'together' ? 2 : 1; // bodies tracked at once; "turns" is two people, one at a time
   const energy0 = useRef([0, 0]);
   const name = (slot: number) => db.profiles[who[slot]];
@@ -291,6 +326,7 @@ function App() {
     try { await startPose(video.current!); } catch (e) {
       return setError(`Camera or tracker failed: ${(e as Error).message}. Allow the camera — and if this is the http://192.168… address, add it under chrome://flags → “Insecure origins treated as secure” first.`);
     }
+    void connectMidi(); // after the camera, so the browser asks one thing at a time; without a piano nothing changes
     go({ at: 'home' });
   };
   // Two people on stage play as one team where the game knows how; what they score is then kept apart from solo scores.
@@ -298,8 +334,14 @@ function App() {
   const finish = (run: Round, gameScores: number[], gameNotes: string[][] = []) => {
     const team = teamOf(run.game), variant = variantOf(run.mode, team);
     const earned = gameScores.map((_, i) => Math.round((players[i].energy - energy0.current[i]) / tuning.energyPerPoint));
-    const scores = [...run.scores, ...gameScores], points = [...run.points, ...earned], notes = [...run.notes, ...gameScores.map((_, i) => gameNotes[i] ?? [])];
-    if (mode === 'turns' && run.turn === 0) return go({ ...run, at: 'next', turn: 1, scores, points, notes });
+    let scores = [...run.scores, ...gameScores], points = [...run.points, ...earned], notes = [...run.notes, ...gameScores.map((_, i) => gameNotes[i] ?? [])];
+    if (duel) { // from [runner, musician] to people, added to what each scored in the other seat; only running earns activity points
+      const seat = (who: number) => (who === run.turn ? 0 : 1);
+      scores = [0, 1].map((who) => (run.scores[who] ?? 0) + gameScores[seat(who)]);
+      points = [0, 1].map((who) => (run.points[who] ?? 0) + (seat(who) === 0 ? earned[0] : 0));
+      notes = [0, 1].map((who) => [...(run.notes[who] ?? []), ...(gameNotes[seat(who)] ?? [])]);
+    }
+    if ((mode === 'turns' || duel) && run.turn === 0) return go({ ...run, at: 'next', turn: 1, scores, points, notes });
 
     // Book the round one player at a time, comparing each player's progress before and after their own row lands.
     const t = Date.now(), id = run.game.id;
@@ -360,6 +402,7 @@ function App() {
           <div className="row">
             <Logo /><span className="pill">Demo</span>
             <p className="dim num grow" style={{ paddingLeft: '1rem' }}><Fps /></p>
+            <PianoStatus />
             <button className="ghost" onClick={toggleFx}>✨ Glow {fx ? 'on' : 'off'}</button>
             <button className="ghost" onClick={() => go({ at: 'tracking' })}>🎯 Tracking</button>
             <button className="ghost" onClick={() => go({ at: 'badges' })}>🏅 Badges</button>
@@ -393,12 +436,12 @@ function App() {
             </div>
           </div>
           <div className="cards">
-            {GAMES.filter((g) => g.maxPlayers >= n).map((g, i) => (
-              <button className="card" key={g.id} style={{ ...toneOf(g), ...vars({ '--i': i }) }} disabled={clash} onClick={() => go({ at: 'brief', game: g, stage: open(g), mode: '' })}>
-                <span className="icon">{g.icon}</span>
-                <b>{g.name}</b>
-                <small>{g.blurb}</small>
-                <span className="meta num"><span className="pill">Stage {open(g)}</span><Stars n={bestStars(db.sessions, name(0), g.id, open(g))} /></span>
+            {GAMES.filter((g) => g.maxPlayers >= n && (!duel || g.duel)).map((g, i) => (
+              <button className="card" key={g.id} style={{ ...toneOf(g), ...vars({ '--i': i }) }} disabled={clash} onClick={() => go({ at: 'brief', game: g, stage: duel ? 1 : open(g), mode: duel ? 'duel' : '' })}>
+                <span className="icon">{duel ? '🎹' : g.icon}</span>
+                <b>{duel ? 'Chord Duel' : g.name}</b>
+                <small>{duel ? 'The same course, side by side: one runs it, one plays it.' : g.blurb}</small>
+                <span className="meta num"><span className="pill">{duel ? '2 players' : `Stage ${open(g)}`}</span>{!duel && <Stars n={bestStars(db.sessions, name(0), g.id, open(g))} />}</span>
               </button>
             ))}
           </div>
@@ -408,11 +451,11 @@ function App() {
         const { game } = screen, team = teamOf(game), variant = variantOf(screen.mode, team), opened = open(game, screen.mode);
         return (
           <div className="screen" style={toneOf(game)}>
-            <div className="row"><h1 className="grow">{game.name}</h1><button className="ghost" onClick={() => go({ at: 'home' })}>← Back</button></div>
+            <div className="row"><h1 className="grow">{duel ? 'Chord Duel' : game.name}</h1><button className="ghost" onClick={() => go({ at: 'home' })}>← Back</button></div>
             <div className="brief">
-              <div className="hero"><span>{game.icon}</span></div>
+              <div className="hero"><span>{duel ? '🎹' : game.icon}</span></div>
               <div className="col" style={{ gap: '1.3rem' }}>
-                <div className="steps">{game.how.split('. ').map((step, i) => <p key={i} style={vars({ '--i': i })}>{step.replace(/\.$/, '')}</p>)}</div>
+                <div className="steps">{(duel ? DUEL_HOW : game.how.split('. ')).map((step, i) => <p key={i} style={vars({ '--i': i })}>{step.replace(/\.$/, '')}</p>)}</div>
                 {(game.modes || (n === 2 && game.team && !game.crew)) && (
                   <div className="row">
                     {game.modes && <div className="seg">{game.modes.map((m) => <button key={m.id} aria-pressed={screen.mode === m.id} onClick={() => go({ ...screen, mode: m.id, stage: Math.min(screen.stage, open(game, m.id)) })}>{m.name}</button>)}</div>}
@@ -420,7 +463,23 @@ function App() {
                     <span className="dim">{[game.modes?.find((m) => m.id === screen.mode)?.blurb, n === 2 && game.team ? (team ? 'One shared score: you win or lose together' : 'Highest score wins') : ''].filter(Boolean).join(' · ')}</span>
                   </div>
                 )}
-                <div className="path">
+                {duel && <p className="dim">🎹 What you practise at the piano, and in which key · 🏃 how fast the track is when you run</p>}
+                {duel && [0, 1].map((i) => (
+                  <div className="duel-set" key={i}>
+                    <b style={{ color: PLAYER_COLORS[i] }}>{name(i)}</b>
+                    <div className="row">
+                      <span className="dim">🎹</span>
+                      {choice(SKILLS, duelSkill[i], (k) => setDuelSkill((v) => v.map((old, j) => (j === i ? k : old))))}
+                    </div>
+                    <div className="row">
+                      <span className="dim">in</span>
+                      {choice([...KEYS.map((key) => key.home), 'All keys'], duelLevel[i], (k) => setDuelLevel((v) => v.map((old, j) => (j === i ? k : old))))}
+                      <span className="dim">🏃</span>
+                      {choice(PACES, duelPace[i] - 1, (k) => setDuelPace((v) => v.map((old, j) => (j === i ? k + 1 : old))))}
+                    </div>
+                  </div>
+                ))}
+                {!duel && <div className="path">
                   {Array.from({ length: STAGES }, (_, k) => k + 1).map((st) => (
                     <span key={st} className="row" style={{ gap: 0 }}>
                       {st > 1 && <span className={st <= opened ? 'link open' : 'link'} />}
@@ -430,18 +489,18 @@ function App() {
                       </button>
                     </span>
                   ))}
-                </div>
-                <div className="goals num">
+                </div>}
+                {!duel && <div className="goals num">
                   {starGoals(game.id, screen.stage, variant).map((goal, k) => <span className="goal" key={k}><Stars n={k + 1} /> {goal}</span>)}
                   <span className="dim">Two stars open the next stage · best here {bestScore(db.sessions, name(0), game.id, screen.stage, variant)}</span>
-                </div>
-                <div className="row"><button className="primary giant" onClick={() => play(game, Math.min(screen.stage, opened), screen.mode)}>Play</button></div>
+                </div>}
+                <div className="row"><button className="primary giant" disabled={duel && !piano} onClick={() => play(game, Math.min(screen.stage, opened), screen.mode)}>Play</button>{duel && <span className="goal">{piano ? `${name(0)} runs first, ${name(1)} plays` : '🎹 Plug in a MIDI piano to play'}</span>}{piano && !duel && <span className="goal">🎹 Play the chord on screen for bonus points</span>}</div>
               </div>
             </div>
           </div>
         );
       })()}
-      {screen.at === 'play' && <screen.game.Play key={screen.turn} n={n} stage={screen.stage} mode={screen.mode} team={teamOf(screen.game)} best={bestScore(db.sessions, name(mode === 'turns' ? screen.turn : 0), screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))} onEnd={(scores, notes) => finish(screen, scores, notes)} />}
+      {screen.at === 'play' && <screen.game.Play key={screen.turn} n={n} stage={duel ? duelPace[screen.turn] : screen.stage} duel={duel ? { skill: duelSkill[1 - screen.turn], level: duelLevel[1 - screen.turn] % KEYS.length, roam: duelLevel[1 - screen.turn] === KEYS.length, names: [name(screen.turn), name(1 - screen.turn)] } : undefined} mode={screen.mode} team={teamOf(screen.game)} best={bestScore(db.sessions, name(mode === 'turns' ? screen.turn : 0), screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))} onEnd={(scores, notes) => finish(screen, scores, notes)} />}
       {screen.at === 'play' && paused && (
         <div className="pause">
           <div className="panel">
@@ -456,15 +515,16 @@ function App() {
       )}
       {screen.at === 'next' && (
         <div className="screen" style={{ alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
-          <h1>{name(0)} scored <span className="crown num">{screen.scores[0]}</span></h1>
-          <h2>{name(1)}, you are up! {name(0)}, step out of view.</h2>
+          {duel
+            ? <><h1>{name(0)} <span className="crown num">{screen.scores[0]}</span> · {name(1)} <span className="crown num">{screen.scores[1]}</span></h1><h2>Swap seats! {name(1)} runs, {name(0)} plays the piano.</h2></>
+            : <><h1>{name(0)} scored <span className="crown num">{screen.scores[0]}</span></h1><h2>{name(1)}, you are up! {name(0)}, step out of view.</h2></>}
           <button className="primary giant" onClick={() => go({ ...screen, at: 'play' })}>Ready</button>
         </div>
       )}
       {screen.at === 'results' && (
         <div className="screen" style={{ alignItems: 'center' }}>
           {party && <Confetti />}
-          <h1>{screen.game.icon} {screen.game.name}{screen.mode ? ` ${screen.game.modes?.find((m) => m.id === screen.mode)?.name}` : ''} · stage {screen.stage}{teamOf(screen.game) ? ' · team' : ''}</h1>
+          <h1>{duel ? '🎹 Chord Duel' : <>{screen.game.icon} {screen.game.name}{screen.mode ? ` ${screen.game.modes?.find((m) => m.id === screen.mode)?.name}` : ''} · stage {screen.stage}{teamOf(screen.game) ? ' · team' : ''}</>}</h1>
           <div className="results">
             {screen.scores.map((score, i) => {
               const r = screen.rewards[i], top = screen.scores.length === 2 && score > screen.scores[1 - i] && !teamOf(screen.game);
@@ -488,7 +548,7 @@ function App() {
           </div>
           <div className="row" style={{ justifyContent: 'center' }}>
             <button className="primary" onClick={() => play(screen.game, screen.stage, screen.mode)}>Play again</button>
-            {screen.stage < open(screen.game, screen.mode) && <button onClick={() => play(screen.game, screen.stage + 1, screen.mode)}>Next stage →</button>}
+            {!duel && screen.stage < open(screen.game, screen.mode) && <button onClick={() => play(screen.game, screen.stage + 1, screen.mode)}>Next stage →</button>}
             <button onClick={() => go({ at: 'home' })}>Home</button>
           </div>
         </div>

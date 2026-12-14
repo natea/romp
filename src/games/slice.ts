@@ -10,7 +10,7 @@ import { Quat, Vec3, type Entity } from 'playcanvas';
 import { hardness } from '../meta.ts';
 import { sim } from '../pose.ts';
 import { backdrop, clippable, fitted, flat, instanced, node, setClip, shapes, show, tint } from '../engine.ts';
-import { H, PLAYER_COLORS, bestLine, bursts as makeBursts, comboText, divider, hands as makeHands, hitSound, hitStop, music, round, say, scoreHud, segDist, sfx, swept, zoneHalf, zoneX, type Game, type StageHand } from '../kit.ts';
+import { H, PLAYER_COLORS, bestLine, bursts as makeBursts, chordQuest, comboText, divider, hands as makeHands, hitSound, hitStop, music, round, say, scoreHud, segDist, sfx, swept, zoneHalf, zoneX, type Game, type StageHand } from '../kit.ts';
 
 const R = 0.75, GRAVITY = -9, FRENZY = 10, FINALE = 4.5, DEG = 180 / Math.PI;
 const SLICE_SPEED = 5, CRIT_SPEED = 12.5; // stage units/s a hand must move to cut, and to cut hard — tune on device
@@ -57,7 +57,7 @@ const ACTS: [until: number, gap: number, mix: [string, number][]][] = [
 ];
 const pick = <T,>(mix: [T, number][]) => { let r = Math.random() * mix.reduce((a, [, w]) => a + w, 0); return mix.find(([, w]) => (r -= w) < 0)![0]; };
 
-export default async function slice({ n, stage, mode, team, best, onEnd, hud, scene }: Game) {
+export default async function slice({ n, stage, mode, team, best, onEnd, hud, scene, cleanup }: Game) {
   const hard = hardness(stage), rules = RULES[mode as keyof typeof RULES] ?? RULES[''], length = rules.length;
   const [fruit, bomb, star, banana] = await Promise.all([
     Promise.all(FRUIT.map((f) => fitted(`/assets/food/${f.url}.glb`, R * f.size))), fitted('/assets/kit/bomb.glb', R * 2.1), fitted('/assets/kit/star.glb', R * 1.8), fitted('/assets/food/banana.glb', R * 2.4),
@@ -103,10 +103,10 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     chain: [0, 1, 2, 3].map(() => ({ n: 0, until: 0, x: 0, y: 0 })), // per hand: fruit cut in one continuous swing
     inside: [0, 1, 2, 3].map(() => false), burst: -1,
   };
-  const hands = makeHands(scene, n), bursts = makeBursts(scene.root), passed = bestLine(hud, best);
+  const hands = makeHands(scene, n), bursts = makeBursts(scene.root), passed = bestLine(hud, best), chords = chordQuest({ hud, stage, cleanup }, length, 5);
   if (sim) Object.assign(window, { __slice: { pieces } }); // test hook: a headless probe watches every piece, every frame
   const total = () => (team ? g.scores[0] : Math.max(g.scores[0], g.scores[1]));
-  const notes = () => Array.from({ length: n }, (_, p) => [g.bestSlash[p] >= 3 ? `Best slash: ${g.bestSlash[p]} fruit` : '', g.bestCombo[p] >= 5 ? `Longest combo ×${g.bestCombo[p]}` : '', g.crits[p] ? `${g.crits[p]} critical${g.crits[p] > 1 ? 's' : ''}` : ''].filter(Boolean));
+  const notes = () => Array.from({ length: n }, (_, p) => [g.bestSlash[p] >= 3 ? `Best slash: ${g.bestSlash[p]} fruit` : '', g.bestCombo[p] >= 5 ? `Longest combo ×${g.bestCombo[p]}` : '', g.crits[p] ? `${g.crits[p]} critical${g.crits[p] > 1 ? 's' : ''}` : '', chords.note()].filter(Boolean));
   const finish = () => { g.over = true; music.stop(); onEnd(team ? [g.scores[0], g.scores[0]] : g.scores.slice(0, n), notes()); };
   const tick = round(hud, length, finish, rules.finale ? FINALE : 0);
   music.start(rules.music, undefined, mode === 'zen' ? 0.5 : 0.3);
@@ -135,6 +135,8 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
   return (rawDt: number) => {
     const real = Math.min(rawDt, 0.05), t = tick(rawDt);
     if (t === null || g.over) return;
+    const bonus = chords.tick(real, t); // one piano: a team banks it once, rivals both get it
+    for (let z = 0; z < (team ? 1 : n); z++) g.scores[z] += bonus;
     const ending = t >= length, progress = isFinite(length) ? Math.min(1, Math.max(0, t) / length) : Math.min(0.82, 0.17 + t / 140);
     const act = ACTS.find(([until]) => progress <= until) ?? ACTS[3], frenzy = mode === '' && t > length - FRENZY && !ending;
 

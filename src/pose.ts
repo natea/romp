@@ -148,8 +148,8 @@ export function poseMatch(a: number[], b: number[]) {
 // Intent, not position. A squat takes ~400ms to reach the crouch line, and by then the beam has passed. But a squat
 // *starts* unmistakably: the shoulders are already dropping fast when they are less than halfway down. So a move counts
 // from the moment it is clearly under way — which is when the player feels they made it — not when it completes.
-export const isAir = (pl: Player) => pl.lift > tuning.jump || (pl.lift > tuning.jump * 0.4 && pl.liftV > tuning.riseFast);
-export const isLow = (pl: Player) => pl.lift < tuning.crouch || (pl.lift < tuning.crouch * 0.4 && pl.liftV < -tuning.dropFast);
+export const isAir = (pl: Pick<Player, 'lift' | 'liftV'>) => pl.lift > tuning.jump || (pl.lift > tuning.jump * 0.4 && pl.liftV > tuning.riseFast);
+export const isLow = (pl: Pick<Player, 'lift' | 'liftV'>) => pl.lift < tuning.crouch || (pl.lift < tuning.crouch * 0.4 && pl.liftV < -tuning.dropFast);
 
 // Biggest n bodies play; left-to-right on screen = P1, P2.
 export function assignSlots(poses: NormalizedLandmark[][], aspect: number, n: number) {

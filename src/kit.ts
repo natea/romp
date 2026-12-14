@@ -4,6 +4,8 @@ import type { Entity, GraphNode } from 'playcanvas';
 import { cutout, playerCount, players, sim, tuning, wantCutout } from './pose.ts';
 import { CUT } from './cut.ts';
 import { blip, say, sfx, whoosh } from './audio.ts';
+import { chordEar, chordNotes, chordPrompts, type ChordState } from './chords.ts';
+import { midi, onNotes } from './midi.ts';
 import { BODY_JOINTS, H, W, bodyLook, cutoutLook, feedUnit, flat, glowLook, instanced, node, mirrorOn, refreshCutouts, ribbon, shapes, show, trailLook, type Scene, type View } from './engine.ts';
 export { audio, blip, jingle, music, say, sfx, whoosh } from './audio.ts';
 export { H, W, hitStop } from './engine.ts';
@@ -15,11 +17,15 @@ export const COUNTDOWN = 3;
 // `mode` is one of the game's own modes ('' when it has none). `team`: two players, one shared score (the game must
 // then end with the same score for both). `best`: the score to beat, for this player, game, mode and stage.
 // `notes` handed to onEnd are one short list per player of what stood out ("Best slash: 5 fruit") for the results screen.
-export type GameProps = { n: number; stage: number; mode: string; team: boolean; best: number; onEnd: (scores: number[], notes?: string[][]) => void };
+// Chord Duel: one person runs, the other plays the same course on the piano. `skill`: what the musician practises. `level`: its key. `roam`: move on through the keys. `names`: [runner, musician].
+export type Duel = { skill: number; level: number; roam: boolean; names: [string, string] };
+export type GameProps = { n: number; stage: number; mode: string; team: boolean; best: number; duel?: Duel; onEnd: (scores: number[], notes?: string[][]) => void };
 type HudKey = 'clock' | 'big' | 's0' | 's1' | 'h0' | 'h1';
 export type Hud = ((key: HudKey, text: string) => void) & {
   flash: (color: string) => void; shake: (amount?: number) => void; p: (kind: 's' | 'h', p: number, text: string) => void;
   banner: (text: string, ms?: number) => void; // a line across the middle of the stage: a twist, a power-up, "New best!"
+  chord: (state: ChordState, symbol: string, note: string, left: number) => void; // the chord to play; `left` (0..1) is the time remaining
+  moves: (title: string, cells: { action: string; name: string; notes: string; state: '' | 'now' | 'go' }[], foot: string, left: number, hand: number[]) => void; // Chord Duel: the five chords of the key, the one to play now, and where it lies on the piano
   pop: (x: number, y: number, text: string, color?: string, z?: number) => void; // a word that rises from a point in the scene and fades
 };
 
@@ -73,6 +79,22 @@ export function bestLine(hud: Hud, best: number) {
     told = true;
     hud.banner('New best!', 1600); hud.flash('#fde047'); sfx('powerUp', { vol: 0.7 }); say('new_highscore');
   };
+}
+// Bonus points from the MIDI piano: a chord symbol comes up, and playing it in time pays `points`. Call `tick` once a
+// frame; it returns the points just earned. With no piano connected it does nothing, so the game is exactly as it was.
+export function chordQuest({ hud, stage, cleanup }: Pick<Game, 'hud' | 'stage' | 'cleanup'>, length: number, points: number) {
+  const { q, step, drop } = chordPrompts(stage, length);
+  const ear = chordEar();
+  cleanup(onNotes(() => ear.keys(q.state === 'ask' ? [chordNotes(q.symbol)] : [], midi.held, performance.now())));
+  const tick = (dt: number, t: number) => {
+    if (!midi.name) { drop(); hud.chord('off', '', '', 0); return 0; }
+    const now = step(dt, t, ear.heard(performance.now()) >= 0);
+    if (now === 'ask') { ear.forget(); sfx('select', { vol: 0.4 }); }
+    if (now === 'hit') hud.flash('#7dff7a');
+    hud.chord(q.state, q.symbol, q.state === 'miss' ? 'Too late' : `+${points}`, q.left / q.time);
+    return now === 'hit' ? points : 0;
+  };
+  return { tick, note: () => (q.asked ? `Chords: ${q.hits} of ${q.asked}` : '') };
 }
 export const comboText = (combo: number) => (combo >= 5 ? `Combo ×${combo}` : '');
 

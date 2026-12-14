@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { assignSlots, frameClock, handInZone, isAir, isLow, palm, leanOf, limbAngles, OneEuro, poseMatch, tuning } from './pose.ts';
+import { ACTIONS, KEYS, SIZES, SKILLS, course, cueOf, earOf, puppet } from './duel.ts';
+import { CHORDS, CHORD_TIME, chordEar, chordNotes, chordPrompts, isChord, spellChord } from './chords.ts';
 import { summary, DAY_GOAL } from './stats.ts';
 import { STARS, STAGES, BADGES, badgesOf, bestStars, dailyChallenges, levelOf, sessionXp, starGoals, starsFor, unlockedStage, variantOf, xpOf } from './meta.ts';
 
@@ -121,6 +123,92 @@ assert.ok(daily[0].have === Math.min(daily[0].goal, 120));
   assert.ok(isLow(at(-0.3, -2.5)) && !isLow(at(-0.3, -0.3)) && !isLow(at(-0.1, -2.5)) && isLow(at(-0.7, 0)));
   assert.ok(isAir(at(0.15, 2.5)) && !isAir(at(0.15, 0.4)) && !isAir(at(0.05, 3)) && isAir(at(0.4, -1)));
   assert.ok(!isAir(at(-0.4, 3))); // driving up out of a squat is not a jump
+}
+
+// Chords: any octave, inversion or doubling counts; a missing or extra note does not.
+assert.ok(isChord('C', [60, 64, 67]) && isChord('C', [40, 55, 60, 72]) && isChord('B♭', [58, 62, 65]) && isChord('F♯m7', [54, 57, 61, 64]));
+assert.ok(!isChord('C', [60, 64]) && !isChord('C', [60, 63, 67]) && !isChord('C', [60, 64, 67, 69]) && !isChord('C', []));
+assert.deepEqual(['E', 'Cm', 'B♭7', 'F♯m', 'A♭'].map((c) => spellChord(c).join(' ')), ['E G♯ B', 'C E♭ G', 'B♭ D F A♭', 'F♯ A C♯', 'A♭ C E♭']);
+assert.equal(CHORDS.length, STAGES); assert.equal(CHORD_TIME.length, STAGES);
+for (const symbol of CHORDS.flat()) assert.ok(isChord(symbol, chordNotes(symbol).map((note) => 60 + note)), symbol);
+{
+  const run = (right: (left: number) => boolean) => {
+    const { q, step } = chordPrompts(1, 60), asked: string[] = [];
+    for (let t = -3; t < 60; t += 1 / 60) if (step(1 / 60, t, q.state === 'ask' && right(q.left)) === 'ask') { assert.ok(t >= 0 && 60 - t >= CHORD_TIME[0]); asked.push(q.symbol); }
+    assert.equal(q.asked, asked.length);
+    asked.forEach((symbol, k) => assert.notEqual(symbol, asked[k - 1])); // never the same chord twice running
+    return q;
+  };
+  const never = run(() => false), quick = run((left) => left < 11);
+  assert.ok(never.asked >= 3 && never.hits === 0 && quick.hits === quick.asked && quick.asked > never.asked);
+}
+
+// The ear: a stab counts, a wrong note straight after does not, and sliding from chord to chord does.
+{
+  const C = [0, 4, 7], Am = [9, 0, 4], listen = (...events: [number, number[]][]) => { const ear = chordEar(); events.forEach(([at, held]) => ear.keys([C, Am], new Set(held), at)); return ear; };
+  assert.equal(listen([0, [60]], [5, [60, 64]], [10, [60, 64, 67]], [40, [60]], [45, []]).heard(100), 0);
+  assert.equal(listen([0, [60, 64, 67]], [20, [60, 64, 67, 69]]).heard(200), -1);
+  assert.equal(listen([0, [60, 64, 67, 69]], [30, [60, 64, 69]]).heard(120), 1); // A pressed before G was let go
+  assert.equal(listen([0, [60, 64, 67, 69]], [30, [60, 64, 69]], [50, [60]]).heard(120), -1); // rolling off a fistful of keys
+  const once = listen([0, [60, 64, 67]]);
+  assert.deepEqual([once.heard(30), once.heard(100), once.heard(120)], [-1, 0, -1]);
+  assert.equal(listen([0, [60, 64, 67]]).heard(5000), -1); // found while paused
+}
+// Chord Duel: the five moves of C are the ones asked for, and every other key is C moved along, spelled in its own letters.
+assert.deepEqual(KEYS[0], { left: 'Bm(♭5)', home: 'C', right: 'Dm', jump: 'D', duck: 'B♭' });
+const names = (skill: number, size = 0, key = 0) => ACTIONS.map((a) => cueOf(skill, key, size, a).name).join(', ');
+assert.equal(names(0), 'B, C, D, D♯, B♭'); assert.deepEqual(ACTIONS.map((a) => cueOf(0, 0, 0, a).hand[0]), [59, 60, 62, 63, 58]);
+assert.equal(names(1), 'B C, C D, D E, D♯ E, B♭ C'); assert.equal(names(1, 3), 'B F♯, C G, D A, D♯ A♯, B♭ F');
+assert.equal(names(4), 'Bm7(♭5), Cmaj7, Dm7, D7, B♭maj7'); assert.equal(cueOf(2, 0, 0, 'jump').notes, 'D F♯');
+assert.deepEqual(cueOf(3, 0, 0, 'left').hand, [59, 62, 65]); assert.deepEqual(cueOf(5, 0, 0, 'home').hand, [48, 60, 64, 67]);
+SKILLS.forEach((_, skill) => KEYS.forEach((key, k) => SIZES.forEach((_, size) => {
+  const by = cueOf(0, k, 0, 'home').hand[0] - 60, cues = ACTIONS.map((a) => cueOf(skill, k, size, a));
+  cues.forEach((cue, i) => {
+    const what = `${SKILLS[skill]} in ${key.home}: ${cue.name}`, ear = earOf(skill), held = new Set<number>();
+    assert.deepEqual(cue.hand, cueOf(skill, 0, size, ACTIONS[i]).hand.map((note) => note + by), what);
+    for (const note of `${cue.name} ${cue.notes}`.split(/[ +]+/).filter(Boolean)) assert.ok(!/♯♯|♭♭/.test(note), what);
+    // Pressed as shown, the ear hears that move and no other; an octave away too.
+    for (const shift of [0, 12]) {
+      ear.forget(); held.clear();
+      cue.hand.forEach((note, n) => { held.add(note + shift); ear.keys(cues.map((c) => c.want), held, 1000 + shift * 100 + n * 10); });
+      assert.equal(ear.heard(1200 + shift * 100), i, what);
+      held.clear(); ear.keys(cues.map((c) => c.want), held, 1300 + shift * 100);
+    }
+  });
+  if (skill === 1) cues.forEach((cue) => { const [a, b] = cue.name.split(' ').map((n) => chordNotes(n)[0]); assert.deepEqual([a, b], cue.hand.map((n) => n % 12), cue.name); }); // named as played
+})));
+{
+  const C = [[59], [60], [62]], pairs = [[59, 60], [60, 62]], on = (ear: ReturnType<typeof earOf>, want: number[][], ...events: [number, number[]][]) => { events.forEach(([at, held]) => ear.keys(want, new Set(held), at)); return ear; };
+  assert.equal(on(earOf(0), C, [0, [59]], [500, [59, 60]]).heard(600), 1); // the note before may still be down
+  assert.equal(on(earOf(0), C, [0, [62]]).heard(0), 2); // at once
+  assert.equal(on(earOf(3), [[0, 4, 7]], [0, [60]], [10, [60, 64]], [20, [60, 64, 67]]).heard(20), 0); // a chord, as its last key goes down
+  assert.equal(on(earOf(1), pairs, [0, [59]], [10, [59, 60]], [20, [59, 60, 62]]).heard(100), -1); // three at once are no pair
+  assert.equal(on(earOf(1), pairs, [0, [60]], [300, []], [900, [62]]).heard(1000), 1); // one after the other
+  assert.equal(on(earOf(1), pairs, [0, [62]], [900, [60]]).heard(1000), -1); // …in order
+  assert.equal(on(earOf(1), pairs, [0, [62]], [10, [60, 62]]).heard(100), 1); // …unless pressed together
+  const both = cueOf(5, 0, 0, 'home').want;
+  assert.equal(on(earOf(5), [both], [0, [60, 64, 67]]).heard(100), -1); assert.equal(on(earOf(5), [both], [0, [60, 64, 67, 72]]).heard(100), -1); // one hand is not two
+  assert.equal(on(earOf(5), [both], [0, [36, 60, 64, 67]]).heard(100), 0);
+  // A clean drill is a step: pairs widen, and only `roam` ever leaves the key that was chosen.
+  const starts = (skill: number, roam: boolean, right = true) => {
+    const { c, send, upcoming, pass } = course(0, skill, roam), seen: string[] = [];
+    let was = -1;
+    for (let k = 0; k < 40; k++) { const row = send(); assert.equal(upcoming()[0], row); pass(row, right); if (row.steps !== was) seen.push(`${SIZES[row.size]} ${KEYS[row.key].home} ${row.action}`); was = row.steps; }
+    return { c, seen, names: c.rows.map((r) => `${r.key} ${r.size} ${r.action}`) };
+  };
+  assert.deepEqual(starts(1, true).seen, ['Steps C home', 'Thirds C home', 'Fourths C home', 'Fifths C home', 'Steps G home']);
+  const stay = starts(0, false), roam = starts(0, true), idle = starts(3, true, false);
+  assert.ok(stay.c.steps >= 4 && stay.c.rows.every((r) => r.key === 0)); assert.equal(roam.c.rows[9].key, 1); assert.equal(idle.c.steps, 0);
+  for (const run of [stay, roam, idle]) assert.ok(run.names.every((name, k) => name !== run.names[k - 1])); // never the same thing twice running
+  const lanes = stay.c.rows.slice(0, 5).map((r) => ({ left: -1, home: 0, right: 1 } as Record<string, number>)[r.action]);
+  assert.deepEqual(lanes.slice(1).map((l, k) => Math.abs(l - lanes[k])), [1, 1, 1, 2]); // one lane at a time first, then two
+}
+{ // The runner at the piano does as it is told, when it is told.
+  const { b, act, height } = puppet();
+  act('left', 1); assert.equal(b.lane, -1); act('right', 1.1); assert.equal(b.lane, 1);
+  act('jump', 2); assert.ok(height(2.1, false) > 0.25 && height(2.55, false) > 0.99 && height(3.2, true) === 0); assert.equal(b.lane, 1);
+  act('duck', 4); assert.equal(height(4.1, false), -1); assert.equal(height(7, true), -1); assert.equal(height(7.1, false), 0); // for as long as it is held
+  act('jump', 8); act('duck', 8.2); assert.ok(height(8.3, false) < 0); act('home', 8.4); assert.equal(height(8.5, false), 0); assert.equal(b.lane, 0);
 }
 
 // The public demo must offer only playable games, goals, and attainable badges.
