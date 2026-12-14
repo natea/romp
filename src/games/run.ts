@@ -117,12 +117,13 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
 
   // ---- Chord Duel ----
   const skill = duel?.skill ?? 0, way = course(duel?.level ?? 0, skill, duel?.roam), ear = earOf(skill), hands = puppet();
-  const d = { scores: [0, 0], row: [0, 0], cleared: 0, faced: 0, next: 0, key: way.c.key, size: 0, steps: 0 };
+  const d = { scores: [0, 0], row: [0, 0], cleared: 0, faced: 0, next: 0, key: way.c.key, size: 0, steps: 0, feedback: '', feedbackUntil: 0, time: 0 };
   const cue = (action: Action, row: Pick<Row, 'key' | 'size'> = way.upcoming()[0] ?? d) => cueOf(skill, row.key, row.size, action);
   const stepName = () => (skill === 1 ? `${SIZES[d.size].toLowerCase()} in ${KEYS[d.key].home}` : `the key of ${KEYS[d.key].home}`);
   if (duel) cleanup(onNotes(() => ear.keys(ACTIONS.map((a) => cue(a).want), midi.held, performance.now())));
   if (sim) Object.assign(window, { __run: { things, way, d, g, ghost, hands, runners } }); // test hook, as in slice.ts
   const duelTick = (t: number) => {
+    d.time = t;
     // Whatever is played is done, there and then, whether or not it is what the track asks for.
     const heard = ear.heard(performance.now());
     if (heard >= 0) { hands.act(ACTIONS[heard], t); ear.forget(); }
@@ -144,19 +145,25 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
     if (now.steps !== d.steps) { hud.banner(key !== d.key ? `Key of ${KEYS[key].home}!` : size !== d.size ? `${SIZES[size]}!` : 'Faster!', 1500); sfx('powerUp', { vol: 0.6 }); }
     Object.assign(d, { key, size, steps: now.steps });
     // Lanes may be taken as soon as they are shown; a jump or a duck has its moment, and the card turns green for it.
-    const z = things[1].find((x) => x.row === now)?.z ?? FAR, lane = LANE_OF[now.action], there = lane === hands.b.lane, hop = lane === undefined, go = hop && -z < READY * speed;
-    const { say: what, hand } = cue(now.action);
-    hud.moves(!midi.name ? 'Plug the piano back in' : there ? 'Stay in this lane' : hop ? `${go ? 'Now!' : 'Get ready:'} ${what}` : `Play ${what}`,
+    const z = things[1].find((x) => x.row === now)?.z ?? FAR, lane = LANE_OF[now.action], there = lane === hands.b.lane, hop = lane === undefined;
+    // A jump lasts 1.1s: call it late enough that the player is still airborne at the obstacle.
+    const go = hop && -z < (now.action === 'jump' ? 0.65 : READY) * speed;
+    const doing = go && (now.action === 'jump' ? height > 0 : height < 0);
+    const { hand } = cue(now.action);
+    const phase = !midi.name ? 'offline' : there || doing ? 'hold' : hop && !go ? 'prepare' : 'play';
+    hud.moves(!midi.name ? 'Reconnect your piano' : there ? 'Lane locked · stay here' : doing ? now.action === 'duck' ? 'Keep holding · stay low' : 'Nice jump!' : hop ? go ? now.action === 'jump' ? 'Play now · jump!' : 'Play & hold · duck!' : 'Get ready · wait for NOW' : 'Play to change lane',
       ACTIONS.map((action) => { const { name, notes } = cue(action); return { action, name, notes, state: action !== now.action ? '' : go || there ? 'go' : 'now' }; }),
-      then ? `Then ${cue(then.action, then).name}` : '', z / FAR, midi.name && !there ? hand : []);
+      then ? `NEXT  ${cue(then.action, then).name} · ${{ left: 'left', home: 'middle', right: 'right', jump: 'jump', duck: 'duck' }[then.action]}` : '', z / FAR, midi.name ? hand : [],
+      { phase, seconds: Math.max(0, -z / speed), feedback: t < d.feedbackUntil ? d.feedback : '' });
   };
   // A row has reached runner `p`. True if that settles it; false if it was hit and the usual crash follows.
   const judged = (p: number, th: Thing) => {
     const right = th.cleared;
     if (p) way.pass(th.row!, right); else { d.faced++; if (right) d.cleared++; }
-    if (!right) { d.row[p] = 0; return false; }
+    if (!right) { d.row[p] = 0; if (p) { d.feedback = 'Fresh start · catch the next one'; d.feedbackUntil = d.time + 1.6; } return false; }
     const won = points(++d.row[p]);
     d.scores[p] += won;
+    if (p) { d.feedback = won > 10 ? '★ Five in a row! +20' : `✓ Clear! +${won}`; d.feedbackUntil = d.time + 1.4; }
     hitSound('phaseJump', d.row[p], 0.3); hud.pop(trackX(p) + runners[p].x, 2.4, won > 10 ? `+${won} five in a row!` : `+${won}`, '#fde047');
     return true;
   };

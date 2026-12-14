@@ -25,7 +25,7 @@ export type Hud = ((key: HudKey, text: string) => void) & {
   flash: (color: string) => void; shake: (amount?: number) => void; p: (kind: 's' | 'h', p: number, text: string) => void;
   banner: (text: string, ms?: number) => void; // a line across the middle of the stage: a twist, a power-up, "New best!"
   chord: (state: ChordState, symbol: string, note: string, left: number) => void; // the chord to play; `left` (0..1) is the time remaining
-  moves: (title: string, cells: { action: string; name: string; notes: string; state: '' | 'now' | 'go' }[], foot: string, left: number, hand: number[]) => void; // Chord Duel: the five chords of the key, the one to play now, and where it lies on the piano
+  moves: (title: string, cells: { action: string; name: string; notes: string; state: '' | 'now' | 'go' }[], foot: string, left: number, hand: number[], guide: { phase: 'prepare' | 'play' | 'hold' | 'offline'; seconds: number; feedback: string }) => void;
   pop: (x: number, y: number, text: string, color?: string, z?: number) => void; // a word that rises from a point in the scene and fades
 };
 
