@@ -18,6 +18,10 @@ product is separate from this repository.
 
 ## New: Chord Duel (two players, one MIDI piano)
 
+[![Chord Duel: two robots run side by side, changing lanes, jumping barrels and ducking a beam, with the chords to play shown on screen](docs/chord-duel.webp)](docs/chord-duel.mp4)
+
+**[▶ Watch with sound](docs/chord-duel.mp4)** (38 seconds, both players simulated)
+
 **One of you runs. The other plays the piano. Same course, side by side.** The person in front of the camera leans, jumps and
 ducks to move one runner; the pianist moves the other by playing notes or chords. After two minutes you swap seats, and the
 highest total wins.
