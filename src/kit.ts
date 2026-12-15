@@ -112,19 +112,19 @@ export const divider = (scene: Scene, n: number, hex = '#3f3f46', z = 0, width =
 // Particle bursts: one instanced draw for the whole game, however many hits happen at once.
 const MAX_BITS = 240;
 export function bursts(parent: GraphNode) {
-  const mesh = instanced(parent, shapes.facets(0.11), MAX_BITS), bits = Array.from({ length: MAX_BITS }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }));
+  const mesh = instanced(parent, shapes.facets(0.11), MAX_BITS), bits = Array.from({ length: MAX_BITS }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 1 }));
   let at = 0;
-  const burst = (x: number, y: number, z: number, color: string, count = 14, speed = 6) => {
+  const burst = (x: number, y: number, z: number, color: string, count = 14, speed = 6, size = 1) => {
     for (let k = 0; k < count; k++) {
       const i = (at = (at + 1) % MAX_BITS), a = Math.random() * Math.PI * 2, v = speed * (0.4 + Math.random() * 0.6);
-      Object.assign(bits[i], { life: 0.5 + Math.random() * 0.3, x, y, z, vx: Math.cos(a) * v, vy: Math.sin(a) * v + 2, vz: (Math.random() - 0.5) * v });
+      Object.assign(bits[i], { life: 0.5 + Math.random() * 0.3, x, y, z, vx: Math.cos(a) * v, vy: Math.sin(a) * v + 2, vz: (Math.random() - 0.5) * v, size });
       mesh.paint(i, color);
     }
   };
   const update = (dt: number) => {
     bits.forEach((bit, i) => {
       if (bit.life > 0) { bit.life -= dt; bit.vy -= 12 * dt; bit.x += bit.vx * dt; bit.y += bit.vy * dt; bit.z += bit.vz * dt; }
-      mesh.place(i, bit.x, bit.y, bit.z, Math.max(0, bit.life) * 2);
+      mesh.place(i, bit.x, bit.y, bit.z, Math.max(0, bit.life) * 2 * bit.size);
     });
     mesh.commit();
   };

@@ -29,7 +29,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
   const trackX = (p: number) => (n === 1 ? 0 : (p - 0.5) * 8.4);
   // The places, obstacles and coins are in world.ts; this file is the runners and the rules.
   const root = node(scene.root);
-  const [{ build, world }, crew] = await Promise.all([makeWorld({ scene, root, n, stage, trackX, view, horizon: duel ? 0.683 : undefined }), cast(scene, hud, { n, lane: LANE, far: FAR, trackX })]);
+  const [{ build, world }, crew] = await Promise.all([makeWorld({ scene, root, n, stage, trackX, view, horizon: duel ? 0.683 : undefined }), cast(scene, hud, { n, lane: LANE, far: FAR, trackX, high: duel ? 2.4 : 3.2 })]);
   if (!duel) part(n === 1 ? 3.2 : 7.4, 1); // the street parts around the chase camera (the duel's camera has its own rule)
   const things: Thing[][] = Array.from({ length: n }, () => []), { runners } = crew;
 
