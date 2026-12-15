@@ -86,6 +86,10 @@ const SPRITE = [
   // a run of juice down the wall: a thin trickle that swells into a bead at its foot (the quad's top is where it starts)
   `float y = 0.5 - vAt.y, w = 0.16 + 0.14 * y, body = smoothstep(w, w * 0.6, abs(vAt.x)) * step(vAt.y, 0.5), bead = smoothstep(0.5, 0.36, length(vec2(vAt.x, (vAt.y + 0.36) * 2.6)));
    float a = max(body, bead) * vColor.a * 0.8; vec3 c = vColor.rgb * (0.7 + 0.35 * smoothstep(0.3, 0.0, abs(vAt.x + 0.08))); gl_FragColor = vec4(gammaCorrectOutput(c), a);`,
+  // a glow: soft and round, white-hot in the middle (a bomb's danger halo, a fuse spark, a blast)
+  `float l = length(vAt) * 2.0, a = smoothstep(1.0, 0.0, l); vec3 c = mix(vColor.rgb, vec3(1.0, 0.97, 0.85), smoothstep(0.3, 0.0, l) * 0.9); gl_FragColor = vec4(gammaCorrectOutput(c), a * vColor.a);`,
+  // a puff of smoke: soft, lumpy and grey
+  `float l = length(vAt) * 2.0, n = noise(vAt * 5.0 + vSeed * 23.0); float a = smoothstep(1.0, 0.3, l + (n - 0.5) * 0.5) * vColor.a * (0.7 + 0.3 * n); gl_FragColor = vec4(gammaCorrectOutput(vColor.rgb * (0.8 + 0.3 * n)), a);`,
 ];
 function sprites(parent: GraphNode, mesh: Mesh, count: number, mode: number, additive: boolean) {
   const m = new ShaderMaterial({
@@ -99,7 +103,7 @@ function sprites(parent: GraphNode, mesh: Mesh, count: number, mode: number, add
       varying vec4 vColor; varying vec2 vAt; varying float vSeed; uniform float uMode;
       float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 q) { vec2 i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
-      void main(void) { if (uMode < 0.5) { ${SPRITE[0]} } else if (uMode < 1.5) { ${SPRITE[1]} } else if (uMode < 2.5) { ${SPRITE[2]} } else { ${SPRITE[3]} } }`,
+      void main(void) { if (uMode < 0.5) { ${SPRITE[0]} } else if (uMode < 1.5) { ${SPRITE[1]} } else if (uMode < 2.5) { ${SPRITE[2]} } else if (uMode < 3.5) { ${SPRITE[3]} } else if (uMode < 4.5) { ${SPRITE[4]} } else { ${SPRITE[5]} } }`,
   });
   m.setParameter('uMode', mode); m.blendType = additive ? BLEND_ADDITIVEALPHA : BLEND_NORMAL; m.depthWrite = false; m.cull = CULLFACE_NONE; m.update();
   own(m);
@@ -148,6 +152,28 @@ export function juice(parent: GraphNode) {
   const splat = Array.from({ length: SPLATS }, () => ({ life: 0, x: 0, y: 0, size: 0, angle: 0, stretch: 1, seed: 0, rgb: [1, 1, 1] }));
   const run = Array.from({ length: RUNS }, () => ({ life: 0, x: 0, y: 0, len: 0, width: 0, rgb: [1, 1, 1] }));
   const line = Array.from({ length: LINES }, () => ({ life: 0, x: 0, y: 0, angle: 0, len: 0 }));
+  // Bombs: a red danger halo behind each one, a white-hot spark on its fuse throwing sparks and a trail of smoke.
+  const GLOWS = 40, SMOKES = 60;
+  const glows = sprites(parent, square, GLOWS, 4, true), marks = sprites(parent, square, 16, 4, true), smokes = sprites(parent, square, SMOKES, 5, false);
+  const glow = Array.from({ length: GLOWS }, () => ({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, size: 0, grow: 0, rgb: [1, 1, 1] }));
+  const smoke = Array.from({ length: SMOKES }, () => ({ life: 0, max: 1, x: 0, y: 0, vx: 0, vy: 0, size: 0, seed: 0 }));
+  const halos: number[][] = [];
+  let ng = 0, nk = 0, t = 0;
+  const RED = linear('#ff2414'), HOT = linear('#ffb347'), GREY = linear('#8f8883');
+  const fling = (x: number, y: number, z: number, vx: number, vy: number, size: number, grow: number, max: number, rgb: number[]) => Object.assign(glow[(ng = (ng + 1) % GLOWS)], { life: 1, max, x, y, z, vx, vy, size, grow, rgb });
+  const puff = (x: number, y: number, vx: number, vy: number, size: number, max: number) => Object.assign(smoke[(nk = (nk + 1) % SMOKES)], { life: 1, max, x, y, vx, vy, size, seed: Math.random() });
+  // Call every frame for each live bomb: its centre, its radius and the tip of its fuse.
+  const bomb = (x: number, y: number, r: number, tx: number, ty: number, dt: number) => {
+    halos.push([x, y, r, tx, ty]);
+    if (Math.random() < dt * 40) { const a = Math.random() * 6.28, v = 1.5 + Math.random() * 2.5; fling(tx, ty, 0.7, Math.cos(a) * v, Math.sin(a) * v + 1.5, 0.12 + Math.random() * 0.1, 0, 0.25 + Math.random() * 0.2, HOT); }
+    if (Math.random() < dt * 22) puff(tx, ty, (Math.random() - 0.5) * 0.4, 0.5 + Math.random() * 0.5, 0.22 + Math.random() * 0.12, 0.7 + Math.random() * 0.4);
+  };
+  // A bomb going off: a white-hot flash, a red fireball, sparks every way and a cloud of smoke.
+  const blast = (x: number, y: number, r: number) => {
+    fling(x, y, 1.5, 0, 0, r * 3.2, r * 5, 0.35, HOT); fling(x, y, 1.4, 0, 0, r * 4.5, r * 6, 0.55, RED);
+    for (let k = 0; k < 22; k++) { const a = Math.random() * 6.28, v = 4 + Math.random() * 8; fling(x, y, 1.3, Math.cos(a) * v, Math.sin(a) * v, 0.18 + Math.random() * 0.16, 0, 0.3 + Math.random() * 0.35, k % 3 ? HOT : RED); }
+    for (let k = 0; k < 12; k++) { const a = Math.random() * 6.28, v = 0.6 + Math.random() * 1.6; puff(x + Math.cos(a) * r * 0.5, y + Math.sin(a) * r * 0.5, Math.cos(a) * v, Math.sin(a) * v + 0.6, r * (0.7 + Math.random() * 0.6), 1.2 + Math.random() * 0.6); }
+  };
   let nb = 0, ns = 0, nl = 0, nr = 0;
   // A cut at (x, y) by a swing heading (ax, ay); `big` for a hard cut.
   const cut = (x: number, y: number, ax: number, ay: number, hex: string, big: boolean, r: number) => {
@@ -189,7 +215,27 @@ export function juice(parent: GraphNode) {
       const k = Math.max(0, l.life);
       lines.set(i, l.x, l.y, 1.2, 1, l.angle, l.len * (1.15 - 0.15 * k), 0.16 * k + 0.02, [1, 0.95, 0.85], k);
     });
-    beads.commit(); splats.commit(); runs.commit(); lines.commit();
+    t += dt;
+    for (let i = 0; i < 16; i++) marks.hide(i); // halos and fuse sparks, drawn fresh each frame for the bombs that asked
+    halos.slice(0, 8).forEach(([x, y, r, tx, ty], i) => {
+      const beat = 0.5 + 0.5 * Math.sin(t * 14);
+      marks.set(i * 2, x, y, -0.6, r * (4.4 + 0.5 * beat), 0, 1, 1, RED, 0.7 + 0.25 * beat);
+      marks.set(i * 2 + 1, tx, ty, 0.8, 0.8 + 0.4 * Math.random(), Math.random() * 6.28, 1, 1, HOT, 1);
+    });
+    halos.length = 0;
+    glow.forEach((g, slot) => {
+      if (g.life <= 0) return glows.hide(slot);
+      g.life -= dt / g.max; g.vy -= 6 * dt; g.x += g.vx * dt; g.y += g.vy * dt; g.vx *= 1 - dt * 2; g.vy *= 1 - dt * 2;
+      const k = Math.max(0, g.life);
+      glows.set(slot, g.x, g.y, g.z, g.size + g.grow * (1 - k), Math.atan2(g.vy, g.vx), 1 + Math.min(2, Math.hypot(g.vx, g.vy) * 0.15), 1, g.rgb, k);
+    });
+    smoke.forEach((p, i) => {
+      if (p.life <= 0) return smokes.hide(i);
+      p.life -= dt / p.max; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 1 - dt; p.vy *= 1 - dt * 0.5;
+      const k = Math.max(0, p.life);
+      smokes.set(i, p.x, p.y, -0.4 + p.seed * 0.2, p.size * (1 + (1 - k) * 1.8), p.seed * 6.28, 1, 1, GREY, 0.55 * k);
+    });
+    beads.commit(); splats.commit(); runs.commit(); lines.commit(); glows.commit(); marks.commit(); smokes.commit();
   };
-  return { cut, update };
+  return { cut, update, bomb, blast };
 }

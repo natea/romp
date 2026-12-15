@@ -55,11 +55,18 @@ function skin(style: number, a: string, b: string, c: string, gloss: number, two
           base *= 1.0 - 0.28 * smoothstep(0.32, 0.1, length(f)); base = mix(base, uB, smoothstep(0.13, 0.07, length(f * vec2(1.0, 1.5))));
           base = mix(base, uC, smoothstep(0.55, 0.95, y) * 0.45);
         }
+        float hot = 0.0;
+        if (uStyle == 9.0) { // bomb: black iron, and a glowing red X on each face that says don't
+          float band = 0.0;
+          vec2 q = p.xy / max(0.35, abs(p.z) + 0.35); float arm = min(abs(q.x - q.y), abs(q.x + q.y)) * 0.7071;
+          hot = smoothstep(0.14, 0.08, arm) * smoothstep(0.68, 0.6, length(q)) * smoothstep(0.25, 0.45, abs(p.z)) * (1.0 - band);
+        }
         vec3 L = normalize(vec3(-0.45, 0.75, 0.55)), H = normalize(L + vec3(0.0, 0.0, 1.0));
         float diff = max(dot(n, L), 0.0), wrap = max(dot(n, L) * 0.5 + 0.5, 0.0), up = n.y * 0.5 + 0.5;
         float spec = pow(max(dot(n, H), 0.0), mix(14.0, 80.0, uGloss)) * uGloss * (1.0 - 0.6 * rough);
         float rim = pow(1.0 - max(n.z, 0.0), 2.5);
         vec3 col = base * (0.28 + 0.16 * up + 0.72 * wrap * wrap + 0.2 * diff) + vec3(1.0, 0.96, 0.88) * spec * 1.1 + mix(base, vec3(1.0, 0.82, 0.55), 0.55) * rim * 0.5;
+        if (uStyle == 9.0) col += uB * (pow(rim, 1.6) * 0.8 + hot * 2.2) + vec3(1.0, 0.75, 0.5) * hot * smoothstep(0.08, 0.02, min(abs(p.x - p.y), abs(p.x + p.y)) * 0.7071 / max(0.35, abs(p.z) + 0.35)) * 0.8;
         gl_FragColor = vec4(gammaCorrectOutput(col), 1.0);
       }`,
   });
@@ -141,6 +148,21 @@ const SKINS: Record<string, [number, string, string, string, number]> = {
   pineapple: [7, '#d99a1c', '#8a6a18', '#5a7a1e', 0.35],
   strawberry: [8, '#e0102e', '#ffd84a', '#ff9aa6', 0.9],
 };
+// The bomb, made like the fruit: black iron, a brass cap and a rope fuse. Slice adds its glow, spark and smoke.
+// `tip`: how far above its centre the fuse ends, as a share of `size`.
+export const BOMB_TIP = 0.66;
+export function makeBomb(size: number) {
+  const k = size / 2, e = new Entity('bomb'), inner = new Entity('fruit');
+  const parts: Part[] = [
+    { mesh: body((y, r, a) => [Math.cos(a) * r, y, Math.sin(a) * r]), look: skin(9, '#14151b', '#ff2a14', '#3a3d46', 1) },
+    { mesh: stem(0.16, 0.26, 0, 0.88), look: skin(0, '#b08a3a', '#b08a3a', '#b08a3a', 0.9) },
+    { mesh: stem(0.42, 0.055, 18, 1.0), look: skin(0, '#c9b38a', '#c9b38a', '#c9b38a', 0.15) },
+  ];
+  inner.addComponent('render', { meshInstances: parts.map((part) => new MeshInstance(part.mesh, part.look)), castShadows: false, receiveShadows: false });
+  inner.setLocalScale(k, k, k);
+  e.addChild(inner);
+  return own(e);
+}
 // A fruit to clone: its body is the entity's first mesh instance. `size`: its longest side, in stage units.
 export function makeFruit(name: string, size: number) {
   const [style, a, b, c, gloss] = SKINS[name], mesh = body(SHAPES[name]), look = skin(style, a, b, c, gloss);

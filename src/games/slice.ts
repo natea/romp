@@ -10,7 +10,7 @@ import { Quat, Vec3, type Entity } from 'playcanvas';
 import { hardness } from '../meta.ts';
 import { probe } from '../pose.ts';
 import { backdrop, fitted, flat, node, setClip, shapes, show, tint } from '../engine.ts';
-import { cuttable, makeFruit } from '../fruit.ts';
+import { BOMB_TIP, cuttable, makeBomb, makeFruit } from '../fruit.ts';
 import { faceOf, fleshLook, juice as makeJuice, type Inside } from '../juice.ts';
 import { H, PLAYER_COLORS, bestLine, bursts as makeBursts, chordQuest, comboText, divider, hands as makeHands, hitSound, hitStop, music, round, say, scoreHud, segDist, sfx, swept, zoneHalf, zoneX, type Game, type StageHand } from '../kit.ts';
 
@@ -68,7 +68,7 @@ const pick = <T,>(mix: [T, number][]) => { let r = Math.random() * mix.reduce((a
 export default async function slice({ n, stage, mode, team, best, onEnd, hud, scene, cleanup }: Game) {
   const hard = hardness(stage), rules = RULES[mode as keyof typeof RULES] ?? RULES[''], length = rules.length;
   const [fruit, bomb, star, banana] = await Promise.all([
-    FRUIT.map((f) => makeFruit(f.url, R * f.size)), fitted('/assets/kit/bomb.glb', R * 2.1), fitted('/assets/kit/star.glb', R * 1.8), fitted('/assets/food/banana.glb', R * 2.4),
+    FRUIT.map((f) => makeFruit(f.url, R * f.size)), makeBomb(R * 1.8), fitted('/assets/kit/star.glb', R * 1.8), fitted('/assets/food/banana.glb', R * 2.4),
   ]);
   backdrop(scene, 'dojo');
   const juice = makeJuice(scene.root), insides = FRUIT.map((f) => fleshLook(f));
@@ -199,7 +199,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
         hitStop(130);
         pc.state = 'off'; g.combo[p] = 0; g.assist[p] = Math.min(1, g.assist[p] + 0.15);
         if (rules.lives) lose(pc.x); else g.scores[own] = Math.max(0, g.scores[own] - 5);
-        sfx('impactPlate_heavy'); sfx('lowDown', { vol: 0.6 }); hud.flash('#ef4444'); hud.shake(1.5); bursts.burst(pc.x, pc.y, 0.5, '#ef4444', 50, 12);
+        sfx('impactPlate_heavy'); sfx('lowDown', { vol: 0.6 }); hud.flash('#ef4444'); hud.shake(1.5); juice.blast(pc.x, pc.y, R * 0.9);
         if (!rules.lives) hud.pop(pc.x, pc.y, '−5', '#ef4444');
         return;
       }
@@ -262,7 +262,11 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
         pc.vy += grav * dt; pc.x += pc.vx * dt; pc.y += pc.vy * dt;
         pc.rx += pc.spin * dt * DEG; pc.ry += pc.spin * dt * 0.7 * DEG;
         pc.whole.setLocalPosition(pc.x, pc.y, 0);
-        pc.whole.setLocalEulerAngles(pc.rx, pc.ry, 0);
+        if (pc.kind === 'bomb') { // a bomb only rocks, so its X faces you and its fuse stays up, fizzing
+          const a = pc.rx * 0.3 * (Math.PI / 180), tip = R * 1.8 * BOMB_TIP;
+          pc.whole.setLocalEulerAngles(0, 0, pc.rx * 0.3);
+          juice.bomb(pc.x, pc.y, R * 0.9, pc.x - Math.sin(a) * tip, pc.y + Math.cos(a) * tip, dt);
+        } else pc.whole.setLocalEulerAngles(pc.rx, pc.ry, 0);
         if (pc.y < -H / 2 - 2 * R && pc.vy < 0) { // dropped
           pc.state = 'off';
           if (pc.kind === 'fruit') { g.combo[pc.zone] = 0; g.assist[pc.zone] = Math.min(1, g.assist[pc.zone] + 0.12); lose(pc.x); }
