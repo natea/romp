@@ -14,7 +14,7 @@ import { chordQuest, hitSound, music, round, say, scoreHud, sfx, type Game } fro
 import { cast, view, type Body } from '../runner.ts'; // the runners themselves, the camera and every effect
 export { view };
 // In Chord Duel the camera stands a little further back and higher, so the musician's piano fits in front of their runner.
-const DUEL_CAM = { x: 0.35, y: 5.3, z: 10.6, look: 1.0 };
+const DUEL_CAM = { x: 0.35, y: 4.6, z: 10.6, look: 0.35 };
 
 const ROUND = 75, WINDOW = 1.1, POWER_TIME = 8, DEG = 180 / Math.PI;
 // `obj` moves down the track; `parts` are what is inside it (the five coins of a row, or the one power-up that spins).

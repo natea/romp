@@ -79,7 +79,7 @@ function glass(half: number, lane: number) {
         vec3 c = vec3(0.018, 0.012, 0.055) + vec3(0.05, 0.04, 0.14) * bar + vec3(0.16, 0.14, 0.36) * line + uEdge * (edge * 0.95 + halo * 0.16) + uTint * lane * uLit * (0.42 + 0.18 * bar);
         gl_FragColor = vec4(gammaCorrectOutput(c), 0.93 * (1.0 - far));
       }` }));
-  m.blendType = BLEND_NORMAL; m.depthWrite = false;
+  m.blendType = BLEND_NORMAL; m.depthWrite = false; m.cull = CULLFACE_NONE;
   m.setParameter('uDrive', 0); m.setParameter('uLane', lane); m.setParameter('uHalf', half); m.setParameter('uEdge', rgb('#34d399')); m.setParameter('uOpen', 0); m.setParameter('uTint', rgb(ASK.home)); m.setParameter('uLit', 0); m.update();
   return m;
 }
