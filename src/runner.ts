@@ -48,7 +48,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     const stars = [0, 1, 2].map(() => { const e = node(holder, starMesh, starLook); e.enabled = false; return e; });
     const glow = node(holder, starMesh, flashLook, [0, 1.0, -0.3]); glow.enabled = false;
     const bubble = node(holder, bubbleMesh, bubbleLook, [0, 1.1, 0]), shadow = node(scene.root, dark.mesh, dark.look, [0, 0.04, 0]);
-    return { holder, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, bob: 0, airTime: 0, stride: 0, flash: 0 };
+    return { holder, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, bob: 0, pulse: 0, slide: 0, airTime: 0, stride: 0, flash: 0 };
   });
   const look = { x: 0, y: 0 }, at = (p: number) => trackX(p) + runners[p].x;
   let step = 0, shake = 0, kick = 0;
@@ -89,13 +89,17 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       // A sprinter leans into the run and rolls their shoulders with each stride; it all rides on top of where the body is.
       const running = R.now === 'sprint' && up < 0.05, pace = Math.min(1, speed / 20), stride = (t * speed) / 1.6;
       R.bob += ((running ? 1 : 0) - R.bob) * Math.min(1, dt * 10);
-      R.turn.setLocalEulerAngles(-easeFlip(R.flip) * 360 + R.bob * (8 + 8 * pace), 0, R.bob * Math.sin(stride * Math.PI) * 5); // about the middle of the body, not the feet
+      // Ducking is a slide: lean right back, feet first, with the road spraying up from under you.
+      R.slide += ((R.now === 'crouch' ? 1 : 0) - R.slide) * Math.min(1, dt * 22);
+      if (R.now === 'crouch' && pl.present && t >= 0 && Math.random() < dt * 30) bursts.burst(at(p) + (Math.random() - 0.5) * 0.6, 0.05, 0.6, '#e7e5e4', 2, 2.5);
+      R.turn.setLocalEulerAngles(-easeFlip(R.flip) * 360 + R.bob * (8 + 8 * pace) - R.slide * 42, 0, R.bob * Math.sin(stride * Math.PI) * 5); // about the middle of the body, not the feet
       R.turn.setLocalPosition(0, TALL / 2 + R.bob * Math.abs(Math.sin(stride * Math.PI)) * 0.1, 0);
       R.holder.setLocalEulerAngles(-R.knock * 35, Math.max(-25, Math.min(25, -vx * 2.2)), (bank + wobble) * DEG);
       show(R.bubble, shield);
       for (const [i, s] of R.stars.entries()) { if (show(s, R.knock > 0.05)) { const a = R.spin + (i * Math.PI * 2) / 3; s.setLocalPosition(Math.cos(a) * 0.6, TALL + 0.25 + Math.sin(a * 2) * 0.08, Math.sin(a) * 0.6); s.setLocalScale(R.knock * 0.32, R.knock * 0.32, 1); } }
       if (show(R.shadow, pl.present)) { const k = 1.5 / (1 + up * 0.5); R.shadow.setLocalPosition(at(p), 0.04, 0.1); R.shadow.setLocalScale(k, 1, k * 0.8); } // the shadow stays on the road and shrinks as you leave it
-      if (show(R.ring, pl.present)) { const k = 1 / (1 + up * 0.35); R.ring.setLocalPosition(at(p), 0.06, 0.05); R.ring.setLocalScale(k, k * 0.85, k); }
+      R.pulse = Math.max(0, R.pulse - dt * 3);
+      if (show(R.ring, pl.present)) { const k = (1 + R.pulse * R.pulse * 1.2) / (1 + up * 0.35); R.ring.setLocalPosition(at(p), 0.06, 0.05); R.ring.setLocalScale(k, k * 0.85, k); }
       // The runner is your body, continuously: it sinks as you start to bend and stretches as you rise, before any
       // jump or duck has "triggered" — so the screen answers the first centimetre of every move.
       const bend = Math.max(-0.3, Math.min(0.12, pl.lift * 0.4)), sq = R.squash * 0.35 - R.stretch * 0.18;
@@ -126,7 +130,10 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       hitSound('phaseJump', combo, 0.35);
       const word = combo >= 10 ? 'Unstoppable!' : combo >= 6 ? 'Awesome!' : combo >= 3 ? 'Great!' : 'Nice!';
       hud.pop(at(p), TALL + 0.9, combo >= 3 ? `${word} ×${combo}` : word, '#fde047');
-      bursts.burst(at(p), 1.2, 0, PLAYER_COLORS[p], 10 + Math.min(20, combo * 2), 6); runners[p].flash = 0.8; kick = Math.min(1, 0.4 + combo * 0.06);
+      bursts.burst(at(p), 1.2, 0, PLAYER_COLORS[p], 18 + Math.min(24, combo * 2), 7); bursts.burst(at(p), 0.2, 0.2, '#ffffff', 10, 5);
+      runners[p].flash = 1; runners[p].pulse = 1; kick = Math.min(1, 0.6 + combo * 0.05);
+      // Every fifth in a row is a moment: a banner across the stage, a gold flash, a fanfare, a fountain of gold.
+      if (combo % 5 === 0) { hud.banner(`${combo} in a row!`, 1300); hud.flash('#fde047'); sfx('powerUp', { vol: 0.7 }); for (let k = 0; k < 3; k++) bursts.burst(at(p) + (k - 1) * 0.6, 1.6, 0, '#fde047', 16, 9); }
     },
     saved(p: number) { sfx('impactGlass_heavy'); bursts.burst(at(p), 1.2, 0, '#f472b6', 40, 10); },
     crash(p: number, kind: Hit) {
@@ -144,9 +151,10 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       const lead = players[0], sway = n === 1 ? runners[0].x / lane * 0.9 : 0, rise = n === 1 ? Math.min(1.2, runners[0].was * 0.35) : 0, cam = scene.camera;
       look.x += (sway - look.x) * Math.min(1, dt * 5); look.y += ((isLow(lead) && n === 1 ? -0.5 : rise) - look.y) * Math.min(1, dt * 6);
       shake = Math.max(0, shake - dt * 3); const jolt = shake * shake * 0.35;
-      cam.setPosition(look.x * 0.8 + (Math.random() - 0.5) * jolt, 4.4 + look.y + Math.sin(dist * 0.9) * 0.035 + (Math.random() - 0.5) * jolt, 8.5); cam.lookAt(look.x * 1.6, 1.6 + look.y * 0.5, -12); cam.rotateLocal(0, 0, -look.x * 4);
-      kick = Math.max(0, kick - dt * 2.5);
-      cam.camera!.fov = 55 + Math.min(9, rush * 9) + kick * kick * 5;
+      const punch = kick * kick; // a clear punches the camera in toward the runner and lets it ease back
+      cam.setPosition(look.x * 0.8 + (Math.random() - 0.5) * jolt, 4.4 - punch * 0.35 + look.y + Math.sin(dist * 0.9) * 0.035 + (Math.random() - 0.5) * jolt, 8.5 - punch * 1.1); cam.lookAt(look.x * 1.6, 1.6 + look.y * 0.5, -12); cam.rotateLocal(0, 0, -look.x * 4);
+      kick = Math.max(0, kick - dt * 2.2);
+      cam.camera!.fov = 55 + Math.min(9, rush * 9) + punch * 7;
       bursts.update(dt);
     },
   };
