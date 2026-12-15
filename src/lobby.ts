@@ -245,7 +245,7 @@ async function build() {
     piano('keys', [{ hex: CAST[1], from: 3, to: 7 }], ['#1f9e8f', '#7af0b8', '#f4ffd0'], [0, 3.2, 9], [0, 0.9, 0], 36),
   ]);
   const GREEN: [string, string, string] = ['#0fa37f', '#6ff0a0', '#eaffb0'], SUN: [string, string, string] = ['#ff8a1f', '#ffd04a', '#fff3b0'], RED: [string, string, string] = ['#5a1650', '#c22a56', '#ff7a5c'];
-  toss('slice', [{ f: 0, x: -1.1, y: 1.0, at: 0 }, { f: 1, x: 1.3, y: 0.5, at: 0.45 }, { f: 2, x: 0, y: -0.2, at: 0.9 }, { f: 5, x: -1.5, y: -0.6, at: 1.35 }, { f: 3, x: 1.2, y: 1.3, at: 1.8 }, { f: 4, x: 0.2, y: 1.6, at: 2.25 }], 2.7, 0.5, 6.5, GREEN);
+  toss('slice', [{ f: 0, x: -1, y: 1.4, at: 0 }, { f: 1, x: 1.2, y: 0.9, at: 0.45 }, { f: 2, x: 0.1, y: 0.4, at: 0.9 }, { f: 5, x: -1.2, y: 0.2, at: 1.35 }, { f: 3, x: 1.1, y: 1.7, at: 1.8 }, { f: 4, x: 0.1, y: 1.9, at: 2.25 }], 2.7, 0.5, 6.5, GREEN);
   toss('cut', [{ f: 0, x: 0, y: 0.3, at: 0 }], 2, 0.6, 7, GREEN);
   toss('combo', [{ f: 1, x: -1.95, y: 0, at: 0 }, { f: 4, x: 0, y: 0, at: 0.04 }, { f: 3, x: 1.95, y: 0, at: 0.08 }], 2.2, 0, 9.5, SUN);
   toss('bomb', [], 2, 0, 1, RED, true);
