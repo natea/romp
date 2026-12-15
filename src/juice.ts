@@ -52,9 +52,22 @@ export function fleshLook(o: Inside) {
           float cell = floor(ang * 5.25 + 0.5 * floor(rr * 18.0)); vec2 dir = vec2(cos((cell + 0.5) / 5.25), sin((cell + 0.5) / 5.25));
           c = mix(c, uSeed, step(0.25, hash(vec2(cell, floor(rr * 18.0)))) * seed(uv, dir * (0.36 + 0.06 * hash(vec2(cell, 3.0))), dir, vec2(0.06, 0.028)));
           c = mix(c, uPith, smoothstep(0.2, 0.15, length(uv * vec2(1.0, 1.3)))); }
-        c += vec3(0.09) * step(0.96, hash(floor(uv * 34.0))); // wet: a few cells catch the light
-        c = mix(c, uPith, smoothstep(uBands.x + uBands.y + 0.01, uBands.x + uBands.y - 0.01, edge) * step(0.001, uBands.y));
-        c = mix(c, uRind, smoothstep(uBands.x + 0.01, uBands.x - 0.01, edge));
+                c = mix(c, uPith, smoothstep(uBands.x + uBands.y + 0.01, uBands.x + uBands.y - 0.01, edge) * step(0.001, uBands.y));
+        // Depth and wet: the flesh sinks into shadow just inside the rind, the face is lit as a slightly lumpy, glossy
+        // surface (so it catches a highlight as it turns), and the rind is a real band of skin with a lit lip.
+        float inRind = smoothstep(uBands.x + 0.012, uBands.x - 0.012, edge), lip = uBands.x + uBands.y, inFlesh = smoothstep(lip - 0.01, lip + 0.01, edge);
+        vec3 N = -n; vec2 bump = vec2(noise(uv * 5.0), noise(uv * 5.0 + 7.3)) - 0.5 + 0.15 * (vec2(noise(uv * 23.0), noise(uv * 23.0 + 3.1)) - 0.5);
+        N = normalize(N + (uAxis * bump.x + b * bump.y) * 0.6 * inFlesh);
+        vec3 L = normalize(vec3(-0.45, 0.7, 0.6)), Hh = normalize(L + vec3(0.0, 0.0, 1.0));
+        c *= 0.7 + 0.42 * max(dot(N, L), 0.0);
+        c *= mix(1.0, mix(0.5, 1.0, smoothstep(lip, lip + 0.25, edge)), inFlesh); // the flesh sinks into shadow under the skin's lip
+        c *= 1.0 + 0.1 * smoothstep(0.75, 0.0, rr) * inFlesh; // light through the middle
+        float sh = max(dot(N, Hh), 0.0), sheen = smoothstep(0.75, 0.15, length(uv - vec2(-0.3, 0.32) * 1.0)) * 0.12; // wet: glints and a soft sheen
+        c += vec3(1.0, 0.98, 0.92) * (pow(sh, 40.0) * 0.45 + sheen) * (1.0 - inRind);
+        vec3 skin = uRind * (0.5 + 0.5 * smoothstep(0.0, uBands.x, edge));
+        skin += vec3(1.0) * 0.35 * smoothstep(uBands.x * 0.5, uBands.x, edge) * smoothstep(uBands.x * 1.2, uBands.x, edge) * (0.4 + 0.6 * max(dot(-n, L), 0.0)); // the lit lip of the cut skin
+        c = mix(c, skin, inRind);
+        c *= mix(0.3, 1.0, smoothstep(0.0, uBands.x * 0.3, edge)); // a dark line where the cut meets the shell
         gl_FragColor = vec4(gammaCorrectOutput(c), 1.0);
       }`,
   });

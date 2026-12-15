@@ -35,7 +35,7 @@ const RULES = {
 // Power-ups are bananas with a coloured halo. Each changes what the next few seconds feel like.
 const POWERS = { frenzy: { hex: '#f472b6', name: 'Frenzy!', time: 5 }, double: { hex: '#fde047', name: 'Double points!', time: 8 }, freeze: { hex: '#7dd3fc', name: 'Freeze!', time: 5 } } as const;
 type Power = keyof typeof POWERS;
-const v = new Vec3(), q = new Quat(), turn = new Quat();
+const v = new Vec3(), ax = new Vec3(), q = new Quat(), turn = new Quat(), spin = new Quat(), rot = new Quat();
 
 type Kind = 'fruit' | 'star' | 'bomb' | 'power';
 type Half = { obj: Entity; face: ReturnType<typeof faceOf>; nx: number; ny: number; x: number; y: number; vx: number; vy: number };
@@ -279,18 +279,22 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
         pc.halo.setLocalPosition(pc.x, pc.y, -0.2); pc.halo.setLocalScale(k, k, 1); tint(pc.halo, POWERS[pc.power].hex);
       }
       if (pc.state === 'cut' && (pc.age += dt) > 0.4 && pc.halves.every((h) => h.y < -H / 2 - 2 * R || Math.abs(h.x) > 10)) pc.state = 'off';
-      // Each half swings open about the line of the cut, so its cut face rolls round to face the camera.
-      const open = Math.min(1.25, pc.age * 3.2), cos = Math.cos(open), sin = Math.sin(open);
+      // Each half swings open about the line of the cut, so its cut face rolls round towards the camera at three-quarters
+      // (face and dome of skin both showing), then keeps tumbling and spinning as it falls, so it reads as a solid piece.
+      const open = Math.min(0.8, pc.age * 3.2) + Math.max(0, pc.age - 0.25) * 1.1;
       pc.halves.forEach((half, k) => {
         const on = pc.state === 'cut';
         show(half.obj, on);
         if (!on) return;
         half.vy += grav * dt; half.x += half.vx * dt; half.y += half.vy * dt;
         half.obj.setLocalPosition(half.x, half.y, 0);
-        half.obj.setLocalRotation(q.copy(turn.setFromAxisAngle(pc.along, (k ? open : -open) * DEG)).mul(pc.base));
-        v.set(half.nx * cos, half.ny * cos, -sin); // the plane's normal, swung with the half
+        spin.setFromEulerAngles(0, 0, pc.age * (k ? 1 : -1) * (70 + 50 * Math.abs(pc.spin)));
+        q.copy(spin).mul(turn.setFromAxisAngle(pc.along, (k ? open : -open) * DEG));
+        half.obj.setLocalRotation(rot.copy(q).mul(pc.base));
+        q.transformVector(v.set(half.nx, half.ny, 0), v); // the plane's normal, turned with the half
         setClip(half.obj, v.x, v.y, v.z, -(v.x * half.x + v.y * half.y));
-        half.face.set(half.x, half.y, pc.along.x, pc.along.y);
+        q.transformVector(ax.set(pc.along.x, pc.along.y, 0), ax);
+        half.face.set(half.x, half.y, ax.x, ax.y);
       });
     }
     juice.update(real);
