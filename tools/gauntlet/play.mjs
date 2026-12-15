@@ -1,6 +1,6 @@
 // Plays the real game with scripted hands, body and MIDI piano, and records what a player would see and hear.
 //   node tools/gauntlet/play.mjs <scene> [--secs 30] [--out DIR] [--url URL] [--skill "3-note chords"] [--pace Fast] [--miss 0.1] [--world 1280x720] [--webcam person.y4m]
-// Scenes: duel · run · run2 (two runners) · slice · slice2 · menus (stills of every screen) · smoke (a few seconds of each game; exits 1 on any error)
+// Scenes: duel · run · run2 (two runners) · slice · slice2 · menus (stills of every screen, frame times of title, home, duel set-up and results) · smoke (a few seconds of each game; exits 1 on any error)
 // Output in DIR: play.mp4 (with sound), sheet.jpg (one frame every few seconds), moments/*.jpg (the exact frames of jumps, ducks, cuts, crashes), stats.json.
 // Serves ./dist of the current folder unless --url is given, so run `bun run build` first.
 import { spawn, execFileSync } from 'node:child_process';
@@ -77,12 +77,18 @@ const players = (miss) => p.evaluate((miss) => {
 const go = async () => { await p.click('button.giant:has-text("Play")'); await p.waitForFunction(() => window.__run || window.__slice, null, { timeout: 20000 }); };
 
 let stats = { scene, secs, size: `${W}x${H}` };
+// Frame times of whatever is on screen now, for `ms`: the menus have to hold 60 fps too (p95 at or under 17 ms, nothing over 50 ms).
+const frameTimes = (ms) => p.evaluate((ms) => new Promise((done) => {
+  const d = []; let last = 0; const t0 = performance.now();
+  requestAnimationFrame(function f(t) { if (last) d.push(t - last); last = t; if (t - t0 < ms) requestAnimationFrame(f); else { const s = [...d].sort((a, b) => a - b), at = (q) => +(s[Math.floor(s.length * q)] ?? 0).toFixed(1); done({ p50: at(0.5), p95: at(0.95), worst: +(s.at(-1) ?? 0).toFixed(1), over25: s.filter((x) => x > 25).length, over50: s.filter((x) => x > 50).length, count: s.length }); } });
+}), ms);
 if (scene === 'menus') {
-  await p.goto(`${url}/?sim`); await p.waitForTimeout(900); await still('0-title'); await p.click('button:has-text("Start")'); await p.waitForTimeout(1200); await still('1-home');
+  const menuFrames = (stats.menuFrames = {});
+  await p.goto(`${url}/?sim`); await p.waitForTimeout(900); await still('0-title'); menuFrames.title = await frameTimes(3000); await p.click('button:has-text("Start")'); await p.waitForTimeout(1200); await still('1-home'); menuFrames.home = await frameTimes(3000);
   await p.click('button:has-text("Together")'); await p.waitForTimeout(700); await still('2-home-together');
-  await p.click('button.card:has-text("Duel")'); await p.waitForTimeout(900); await still('3-duel-setup'); await p.locator('.duel-set').nth(1).click(); await p.waitForTimeout(500); await still('4-duel-options');
+  await p.click('button.card:has-text("Duel")'); await p.waitForTimeout(900); await still('3-duel-setup'); menuFrames.duelSetup = await frameTimes(3000); await p.locator('.duel-set').nth(1).click(); await p.waitForTimeout(500); await still('4-duel-options');
   for (const [k, g] of [['5', 'run'], ['6', 'slice']]) { await open(); await brief(g); await p.waitForTimeout(500); await still(`${k}-${g}-brief`); }
-  await players(0.1); await go(); await p.waitForTimeout(6000); await p.keyboard.press('Escape'); await p.waitForTimeout(500); await still('7-paused'); await p.click('text=Keep playing'); await p.waitForFunction(() => !document.querySelector('.stage'), null, { timeout: 110000 }); await p.waitForTimeout(600); await still('8-results-arriving'); await p.waitForTimeout(3500); await still('9-results');
+  await players(0.1); await go(); await p.waitForTimeout(6000); await p.keyboard.press('Escape'); await p.waitForTimeout(500); await still('7-paused'); await p.click('text=Keep playing'); await p.waitForFunction(() => !document.querySelector('.stage'), null, { timeout: 110000 }); await p.waitForTimeout(600); await still('8-results-arriving'); menuFrames.results = await frameTimes(3500); await still('9-results');
   execFileSync('sh', ['-c', `ffmpeg -v error -y -pattern_type glob -i '${out}/?-*.png' -vf scale=640:-1,tile=4x3 -frames:v 1 ${out}/sheet.jpg`]);
 } else if (scene === 'smoke') {
   for (const g of ['duel', 'run', 'slice']) { await open(); await p.evaluate(() => { window.T0 = performance.now(); }); await players(0); await brief(g); await go(); await p.waitForTimeout(9000); stats[g] = await p.evaluate(() => ({ events: seen.length, scores: [...document.querySelectorAll('.hud.score')].map((e) => e.textContent) })); await still(g); if (!stats[g].events) errors.push(`${g}: the players never found anything to do (are __run / __slice still there?)`); }
