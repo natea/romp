@@ -29,13 +29,14 @@ function Stage({ n, stage, mode, team, best, duel, onEnd, load }: GameProps & { 
       if (text && key !== 'clock' && !key.startsWith('s')) els.current[key]!.animate([{ scale: key === 'big' ? 1.7 : 1.35 }, { scale: 1 }], { duration: 320, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' });
     };
     // Web Animations API: a full-stage colour wash that fades itself out.
-    const flash = (color: string) => els.current.flash?.animate([{ background: color, opacity: 0.45 }, { background: color, opacity: 0 }], 350);
+    // Light from the edges, not a sheet over the picture: the middle, where the play is, keeps its contrast.
+    const flash = (color: string) => { const bg = `radial-gradient(ellipse at center, transparent 35%, ${color} 105%)`; return els.current.flash?.animate([{ background: bg, opacity: 0.85 }, { background: bg, opacity: 0 }], 380); };
     const shake = (amount = 1) => els.current.stage?.animate(
       Array.from({ length: 7 }, (_, k) => ({ transform: k === 6 ? 'none' : `translate(${(Math.random() - 0.5) * 24 * amount}px, ${(Math.random() - 0.5) * 24 * amount}px)` })), 260);
     let clear = 0;
     const banner = (text: string, ms = 1400) => { set('banner', text); clearTimeout(clear); clear = window.setTimeout(() => set('banner', ''), ms); };
     // Words that rise from where something happened. A small pool of DOM nodes, moved and animated — never created mid-round.
-    let next = 0;
+    let next = 0, lastBig: HTMLElement | null = null;
     const pop = (x: number, y: number, text: string, color = '#ffffff', z = 0, size = 1) => {
       const layer = els.current.pops, at = engine.current?.toScreen(x, y, z);
       if (!layer || !at) return;
@@ -44,7 +45,10 @@ function Stage({ n, stage, mode, team, best, duel, onEnd, load }: GameProps & { 
       // Kept on screen even when it happens at the edge, so a big word is never cut off.
       el.style.cssText = `left:${Math.min(85, Math.max(15, at[0] * 100))}%;top:${Math.max(size > 1 ? 18 : 6, at[1] * 100)}%;color:${color};font-size:${2.3 * size}rem`;
       if (size <= 1) { el.animate([{ opacity: 0, transform: 'translate(-50%, -30%) scale(0.6)' }, { opacity: 1, transform: 'translate(-50%, -90%) scale(1.15)', offset: 0.2 }, { opacity: 1, transform: 'translate(-50%, -130%) scale(1)', offset: 0.7 }, { opacity: 0, transform: 'translate(-50%, -170%) scale(1)' }], { duration: 850, easing: 'ease-out' }); return; }
-      // A big word slams in oversized and tilted, settles with a bounce, holds, and lifts away.
+      // A big word slams in oversized and tilted, settles with a bounce, holds, and lifts away. One at a time: a new one
+      // sends the last one off, and it stays clear of the screen's edges and the score along the top.
+      if (lastBig && lastBig !== el) lastBig.getAnimations().forEach((a) => a.cancel());
+      lastBig = el; el.style.left = `${Math.min(76, Math.max(24, at[0] * 100))}%`; el.style.top = `${Math.min(80, Math.max(26, at[1] * 100))}%`;
       const tilt = (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 5);
       el.animate([{ opacity: 0, transform: `translate(-50%, -50%) rotate(${tilt * 2}deg) scale(2.2)` }, { opacity: 1, transform: `translate(-50%, -60%) rotate(${tilt}deg) scale(0.92)`, offset: 0.12 }, { opacity: 1, transform: `translate(-50%, -60%) rotate(${tilt}deg) scale(1.05)`, offset: 0.2 }, { opacity: 1, transform: `translate(-50%, -75%) rotate(${tilt}deg) scale(1)`, offset: 0.8 }, { opacity: 0, transform: `translate(-50%, -110%) rotate(${tilt}deg) scale(1.1)` }], { duration: 1200, easing: 'ease-out' });
     };

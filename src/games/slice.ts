@@ -24,7 +24,7 @@ const FRUIT: ({ url: string; size: number } & Inside)[] = [
   { url: 'pear', size: 2.2, flesh: '#fbf1bf', rind: '#9ac23c', pith: '#fbf1bf', seed: '#3b1d0c', juice: '#d9e85a', style: 1, rindW: 0.035, pithW: 0 },
   { url: 'lemon', size: 1.8, flesh: '#ffe23a', rind: '#ffcf00', pith: '#fffbe2', seed: '#fffbe2', juice: '#ffe600', style: 2, rindW: 0.04, pithW: 0.05 },
   { url: 'kiwi', size: 1.9, flesh: '#7cc832', rind: '#6b4a26', pith: '#f4f1c8', seed: '#140d06', juice: '#8fd43a', style: 6, rindW: 0.03, pithW: 0 },
-  { url: 'pineapple', size: 2.8, flesh: '#ffd02a', rind: '#b77a12', pith: '#fff2a8', seed: '#000000', juice: '#ffc400', style: 4, rindW: 0.05, pithW: 0 },
+  { url: 'pineapple', size: 2.8, flesh: '#f2cf55', rind: '#9a6a14', pith: '#fff2b8', seed: '#000000', juice: '#ffc400', style: 4, rindW: 0.05, pithW: 0 },
   { url: 'strawberry', size: 1.7, flesh: '#ff3d5e', rind: '#d80f2e', pith: '#ffd0da', seed: '#ffe066', juice: '#ff1744', style: 5, rindW: 0.03, pithW: 0 },
 ];
 const RULES = {
@@ -106,9 +106,8 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
   // One big word at a time near a spot: a bigger moment replaces a smaller one, and a word never lands on another.
   let said = { t: -9, rank: 0, x: 0, y: 0 };
   const word = (rank: number, x: number, y: number, text: string, color: string, size: number, t: number) => {
-    const close = t - said.t < 0.6 && Math.hypot(x - said.x, y - said.y) < 4;
-    if (close && rank <= said.rank) return;
-    hud.pop(x, close ? said.y + 1.3 : y, text, color, 0, size); said = { t, rank, x, y: close ? said.y + 1.3 : y };
+    if (t - said.t < 0.7 && rank <= said.rank) return;
+    hud.pop(x, y, text, color, 0, size); said = { t, rank, x, y };
   };
   const blade = blades(scene.root, Array.from({ length: n * 2 }, (_, i) => PLAYER_COLORS[i >> 1]));
   const hands = makeHands(scene, n, undefined, undefined, undefined, 0.55), bursts = makeBursts(scene.root), passed = bestLine(hud, best), chords = chordQuest({ hud, stage, cleanup }, length, 5);
@@ -252,7 +251,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     at.forEach((h, i) => {
       const chain = g.chain[i];
       if (chain.n && t >= chain.until) { // the swing is over: pay the chain
-        if (chain.n >= 3) { award(h.p, chain.n); g.bestSlash[h.p] = Math.max(g.bestSlash[h.p], chain.n); word(2, chain.x, chain.y + 0.9, `${chain.n} Fruit Combo +${chain.n}`, chain.n >= 5 ? '#ff4fd8' : '#ffe14d', 1.8 + Math.min(0.8, (chain.n - 3) * 0.2), t); hud.shake(0.35 + Math.min(0.6, (chain.n - 3) * 0.15)); hud.flash('#fff3c4'); sfx('confirmation', { vol: 0.6 }); }
+        if (chain.n >= 3) { award(h.p, chain.n); g.bestSlash[h.p] = Math.max(g.bestSlash[h.p], chain.n); word(2, chain.x, chain.y + 0.9, `${chain.n} Fruit Combo +${chain.n}`, chain.n >= 5 ? '#ff4fd8' : '#ffe14d', 1.8 + Math.min(0.8, (chain.n - 3) * 0.2), t); hud.shake(0.35 + Math.min(0.6, (chain.n - 3) * 0.15)); sfx('confirmation', { vol: 0.6 }); }
         chain.n = 0;
       }
       if (t < 0 || ending || !h.on || h.speed < SLICE_SPEED) return;

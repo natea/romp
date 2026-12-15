@@ -55,6 +55,7 @@ export function fleshLook(o: Inside) {
                 c = mix(c, uPith, smoothstep(uBands.x + uBands.y + 0.01, uBands.x + uBands.y - 0.01, edge) * step(0.001, uBands.y));
         // Depth and wet: the flesh sinks into shadow just inside the rind, the face is lit as a slightly lumpy, glossy
         // surface (so it catches a highlight as it turns), and the rind is a real band of skin with a lit lip.
+        if (uStyle == 4.0) c *= 0.8 + 0.3 * noise(vec2(ang * 40.0, rr * 5.0)); // pineapple: wet fibres running out from the core
         float inRind = smoothstep(uBands.x + 0.012, uBands.x - 0.012, edge), lip = uBands.x + uBands.y, inFlesh = smoothstep(lip - 0.01, lip + 0.01, edge);
         vec3 N = -n; vec2 bump = vec2(noise(uv * 5.0), noise(uv * 5.0 + 7.3)) - 0.5 + 0.15 * (vec2(noise(uv * 23.0), noise(uv * 23.0 + 3.1)) - 0.5);
         N = normalize(N + (uAxis * bump.x + b * bump.y) * 0.6 * inFlesh);
@@ -64,6 +65,7 @@ export function fleshLook(o: Inside) {
         c *= 1.0 + 0.1 * smoothstep(0.75, 0.0, rr) * inFlesh; // light through the middle
         float sh = max(dot(N, Hh), 0.0), sheen = smoothstep(0.75, 0.15, length(uv - vec2(-0.3, 0.32) * 1.0)) * 0.12; // wet: glints and a soft sheen
         c += vec3(1.0, 0.98, 0.92) * (pow(sh, 40.0) * 0.45 + sheen) * (1.0 - inRind);
+        c = min(c, uFlesh * 1.12 + 0.06 + vec3(pow(sh, 40.0) * 0.45)); // lit, never glowing: the flesh keeps its colour
         vec3 skin = uRind * (0.5 + 0.5 * smoothstep(0.0, uBands.x, edge));
         skin += vec3(1.0) * 0.35 * smoothstep(uBands.x * 0.5, uBands.x, edge) * smoothstep(uBands.x * 1.2, uBands.x, edge) * (0.4 + 0.6 * max(dot(-n, L), 0.0)); // the lit lip of the cut skin
         c = mix(c, skin, inRind);
