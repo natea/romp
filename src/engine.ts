@@ -61,6 +61,21 @@ const partAt = device.scope.resolve('uPart'), partNow = new Float32Array(2);
 export const part = (edge: number, amount: number) => { partNow[0] = edge; partNow[1] = amount; partAt.setValue(partNow); };
 part(0, 0);
 
+// ---- a wave of light over the whole world ----------------------------------------------------------------------------
+// A ring of colour that rolls out from a point on the ground over everything lit: road, houses, trees. Off (no cost but one
+// test) until a game sets it going. x, z: where from; r: how far it has got; power: 0 = off.
+const WAVE = 'uniform vec4 uWave; uniform vec3 uWaveTint;';
+{
+  const chunks = ShaderChunks.get(device, SHADERLANGUAGE_GLSL);
+  chunks.set('litUserDeclarationPS', WAVE);
+  chunks.set('litUserMainEndPS', `#if !defined(PICK_PASS) && !defined(PREPASS_PASS) && !defined(SHADOW_PASS)
+    if (uWave.w > 0.0) { float d = length(vPositionW.xz - uWave.xy) - uWave.z; gl_FragColor.rgb += uWaveTint * uWave.w * (exp(-abs(d) * 0.45) + 0.4 * smoothstep(-22.0, 0.0, d) * step(d, 0.0)) * (0.10 + gl_FragColor.rgb * 1.1) * gl_FragColor.a; }
+  #endif`);
+}
+const waveAt = device.scope.resolve('uWave'), waveTint = device.scope.resolve('uWaveTint'), waveNow = new Float32Array(4), tintNow = new Float32Array(3);
+export const wave = (x: number, z: number, r: number, power: number, hex = '#ffffff') => { waveNow.set([x, z, r, power]); const c = new Color().fromString(hex); tintNow.set([c.r, c.g, c.b]); waveAt.setValue(waveNow); waveTint.setValue(tintNow); };
+wave(0, 0, 0, 0);
+
 // Quality steps down by itself, once, for the rest of the session: if the frame rate sags, drop to 1x resolution and
 // lose the bloom. Responsiveness beats gloss — and a device that could not hold it in one game will not in the next.
 const quality = { slow: 0, last: 0 };
@@ -239,7 +254,7 @@ export const instantiate = async (url: string) => { const asset = await glb(url)
 // A cut model is hollow, so each mesh is drawn twice: its outside as it was, and its inside — the back faces, which
 // is what you see when you look into the cut — flat in `flesh`. That fills the cut with exactly the fruit's own
 // outline, whatever its shape and however it tumbles; no separate cap to size, place or z-fight.
-const CLIP = ['uniform vec4 uClip;', 'if (dot(vPositionW, uClip.xyz) + uClip.w < 0.0) discard;'];
+const CLIP = [`${WAVE} uniform vec4 uClip;`, 'if (dot(vPositionW, uClip.xyz) + uClip.w < 0.0) discard;'];
 // `flesh` may instead be a material of the game's own for the inside (it must cull front faces and discard by uClip itself).
 export function clippable(e: Entity, flesh: string | Material) {
   let inside = flesh as Material;
@@ -746,7 +761,7 @@ export function begin(view?: View): Scene {
   root.addChild(sun);
   app.scene.ambientLight = new Color(0.45, 0.45, 0.45);
   app.scene.fog.type = FOG_NONE;
-  bend(0, 0); part(0, 0);
+  bend(0, 0); part(0, 0); wave(0, 0, 0, 0);
   app.root.addChild(root);
   const cleanups: (() => void)[] = [];
   live = { root, t: 0, warm: 0, hidden: [], cleanups };
@@ -788,7 +803,7 @@ export function end() {
   owned = [];
   live = null;
   app.scene.fog.type = FOG_NONE;
-  bend(0, 0); part(0, 0);
+  bend(0, 0); part(0, 0); wave(0, 0, 0, 0);
   app.autoRender = false;
   canvas.style.visibility = '';
 }

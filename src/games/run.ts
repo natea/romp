@@ -95,17 +95,19 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
       sfx('confirmation', { vol: 0.35 });
     } else if (played && played !== now.action && t > 0) hud.pop(trackX(1) + runners[1].x + 1.1, 1.5, 'Oops', '#ff8a80');
     const coming = things[1].filter((x) => x.row && !x.taken.length).sort((a, b) => b.z - a.z).map((x) => ({ row: x.row!, z: x.z }));
-    const k = road!.kick(); if (k > kicked) { const R = runners[1]; R.squash = 0.8; R.flash = 1; R.pulse = 1; R.boom = 1; } kicked = k; // the notes reach the runner: it squashes, glows, rings
+    const k = road!.kick(); if (k > kicked) { const R = runners[1]; R.squash = 0.8; R.flash = 1; R.pulse = 1; R.boom = 1; R.twirl = 1; } kicked = k; // the notes reach the runner: it squashes, glows, rings, spins
     road!.update(dt0, coming, midi.held, speed, { at: clock.c.at / beat, beat }, { x: runners[1].x, y: Math.max(0, ghost.lift) * 2.4 }, t > -2.4 && midi.name !== '');
     cueNow = { row: now, action: now.action, due: left - LEAD[now.action], notes: cue(now.action).hand, apart: skill === 1 ? APART : 0, done: !!row.done };
     hud.p('h', 1, !midi.name ? 'Plug in your piano' : '');
   };
+  // Knocked out of the way, once: the thing itself flies off, and the empty place it stood in is still judged.
+  const knock = (p: number, th: Thing) => { if (!th.obj.enabled) return; th.obj.enabled = false; road!.knock(th.kind as 'barrels' | 'beam' | 'crates', th.parts, trackX(p) + runners[p].x, th.z, th.kind === 'crates' ? '#f97316' : th.kind === 'beam' ? '#facc15' : '#e11d48'); };
   // A row has reached runner `p`. True if that settles it; false if it was hit and the usual crash follows.
   const judged = (p: number, th: Thing) => {
     const right = th.cleared;
     if (p) way.pass(th.row!, right); else { d.faced++; if (right) d.cleared++; }
     if (!right) { d.row[p] = 0; return false; }
-    const won = points(++d.row[p]);
+    const won = points(++d.row[p]); knock(p, th);
     d.scores[p] += won;
     // The runner gets the run's own reward (burst, flash, shock ring, word); the pianist's was the grade on the sign, and its
     // runner answers when the notes reach it (see the landing below).
@@ -190,12 +192,14 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
             }
           }
         }
-        if (duel && p && th.kind !== 'coins' && th.z > 1.1 && th.obj.enabled) { th.obj.enabled = false; if (th.cleared) road!.pop(R.x); } // the piano is in front: nothing passes through it
+        if (duel && p && th.kind !== 'coins' && th.z > 1.1 && th.obj.enabled) th.obj.enabled = false; // the piano is in front: nothing passes through it
+        if (duel && p && th.kind === 'crates' && th.z > -3.4 && (th.row as Coming['row']).done && !th.lanes.includes(inLane)) knock(p, th); // played right: the carts are out of the way before the runner gets there
         if (th.z > 12) { th.live = false; th.obj.destroy(); }
       }
       things[p] = list.filter((th) => th.live);
       const power = g.magnet[p] > t ? `Magnet ${Math.ceil(g.magnet[p] - t)}s` : g.double[p] > t ? `Double ${Math.ceil(g.double[p] - t)}s` : '';
-      if (!duel || !p) hud.p('h', p, duel && !pl.present ? 'Step into view' : g.said[p].until > t ? g.said[p].text : t < 25 && next && next.z > -30 ? HINT[next.kind]! : power || (!duel && g.combo[p] >= 3 ? `×${(1 + Math.min(20, g.combo[p]) / 10).toFixed(1)}` : ''));
+      if (duel && !p) { const a = next && pl.present && next.z > -32 ? next.row!.action : undefined, l = a && LANE_OF[a]; road!.coach(a, trackX(0) + R.x, Math.max(0, pl.lift) * 2.4, next ? Math.max(0, 1 + next.z / 14) : 0, a === 'jump' ? air : a === 'duck' ? low : l === inLane); }
+      if (!duel || !p) hud.p('h', p, duel && !pl.present ? 'Step into view' : g.said[p].until > t ? g.said[p].text : !duel && t < 25 && next && next.z > -30 ? HINT[next.kind]! : power || (!duel && g.combo[p] >= 3 ? `×${(1 + Math.min(20, g.combo[p]) / 10).toFixed(1)}` : ''));
     }
     if (!duel) music.intensity(0.3 + Math.max(g.combo[0], g.combo[1]) / 14);
 

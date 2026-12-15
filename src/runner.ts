@@ -101,7 +101,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     node(body, wrapMesh, cloth, [0, TALL * 0.475, 0]);
     for (let i = 0; i < 5; i++) { const e = node(scarf[i - 1] ?? body, undefined, undefined, i ? [0, 0, 0.21] : [0.2, TALL * 0.5, 0.2]); node(e, clothMesh, cloth, [0, 0, 0.11]); scarf.push(e); }
     const limbs = [model, shell].map((e) => ['left', 'right'].map((s) => [e.findByName(`leg-${s}`)!, e.findByName(`arm-${s}`)!]));
-    return { limbs, scarf, holder, echo, wave, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, bob: 0, pulse: 0, slide: 0, boom: 0, airTime: 0, stride: 0, flash: 0 };
+    return { limbs, scarf, holder, echo, wave, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, bob: 0, pulse: 0, slide: 0, boom: 0, airTime: 0, stride: 0, flash: 0, twirl: 0 }; // twirl: 1 → 0, one full turn on the spot
   });
   const look = { x: 0, y: 0 }, at = (p: number) => trackX(p) + runners[p].x;
   let step = 0, shake = 0, kick = 0, thud = 0;
@@ -147,7 +147,8 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       if (R.now === 'crouch' && pl.present && t >= 0 && Math.random() < dt * 30) bursts.burst(at(p) + (Math.random() - 0.5) * 0.6, 0.05, 0.6, '#e7e5e4', 2, 2.5);
       R.turn.setLocalEulerAngles(-easeFlip(R.flip) * 360 + R.bob * (8 + 8 * pace) - R.slide * 42, 0, R.bob * Math.sin(stride * Math.PI) * 5); // about the middle of the body, not the feet
       R.turn.setLocalPosition(0, TALL / 2 + R.bob * Math.abs(Math.sin(stride * Math.PI)) * 0.1, 0);
-      R.holder.setLocalEulerAngles(-R.knock * 35, FACE[n === 1 ? 0 : 1] + Math.max(-25, Math.min(25, -vx * 2.2)), (bank + wobble) * DEG);
+      R.twirl = Math.max(0, R.twirl - dt * 2.3);
+      R.holder.setLocalEulerAngles(-R.knock * 35, easeFlip(1 - R.twirl) * 360 + FACE[n === 1 ? 0 : 1] + Math.max(-25, Math.min(25, -vx * 2.2)), (bank + wobble) * DEG);
       show(R.bubble, shield);
       for (const [i, s] of R.stars.entries()) { if (show(s, R.knock > 0.05)) { const a = R.spin + (i * Math.PI * 2) / 3; s.setLocalPosition(Math.cos(a) * 0.6, TALL + 0.25 + Math.sin(a * 2) * 0.08, Math.sin(a) * 0.6); s.setLocalScale(R.knock * 0.32, R.knock * 0.32, 1); } }
       if (show(R.shadow, pl.present)) { const k = 1.5 / (1 + up * 0.5); R.shadow.setLocalPosition(at(p), 0.04, 0.1); R.shadow.setLocalScale(k, 1, k * 0.8); } // the shadow stays on the road and shrinks as you leave it

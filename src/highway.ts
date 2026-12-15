@@ -4,8 +4,9 @@
 // of light ties keys, cubes and gap together. Yellow, pink and blue ask (a lane, a jump, a duck); green only ever means done.
 import { BLEND_ADDITIVEALPHA, BLEND_NORMAL, CULLFACE_NONE, FILTER_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR, ADDRESS_CLAMP_TO_EDGE, Mesh, PIXELFORMAT_RGBA8, SEMANTIC_POSITION, SEMANTIC_TEXCOORD0, ShaderMaterial, Texture, type Entity, type MeshInstance, type StandardMaterial } from 'playcanvas';
 import { ACTIONS, LANE_OF, SIZES, cueOf, type Action, type Cue, type Row } from './duel.ts';
-import { BENT, app, color, fade, lit, node, own, ribbon, shapes, show, type Scene } from './engine.ts';
+import { BENT, app, color, wave, fade, lit, node, own, ribbon, shapes, show, type Scene } from './engine.ts';
 import { bursts } from './kit.ts';
+import { impacts } from './impact.ts';
 
 // Seconds before the obstacle when the cubes land on the keys: time enough to get there, and the middle of what a hop forgives.
 // Two beats for a lane, one for a hop, at the band's 100 a minute (a check holds them to it), so notes land on the beat as their obstacles do.
@@ -96,15 +97,18 @@ const looks = (e: Entity) => (e.render as unknown as { meshInstances: MeshInstan
 export type Coming = { row: Row & { done?: boolean }; z: number }; // an obstacle on its way to the musician's runner
 export type Highway = ReturnType<typeof highway>;
 export function highway(scene: Scene, o: { x: number; lane: number; skill: number; roam: boolean; key: number }) {
-  const sparks = bursts(scene.root), root = node(scene.root, undefined, undefined, [o.x, 0, 0]), half = o.lane * 1.65, glassLook = glass(half, o.lane);
+  const sparks = bursts(scene.root), bang = impacts(scene.root), root = node(scene.root, undefined, undefined, [o.x, 0, 0]), half = o.lane * 1.65, glassLook = glass(half, o.lane);
   const EDGE = rgb('#34d399'), edge = new Float32Array(3), edgeAt = (f: number) => { for (let i = 0; i < 3; i++) edge[i] = EDGE[i] * (1 + f * 2.5); return edge; }; // the road's rim flares on a hit
-  node(root, shapes.strip(half * 2, 80, 80), glassLook, [0, 0.035, -36]); // in strips, so it can bend
+  const road = node(root, shapes.strip(half * 2, 80, 80), glassLook, [0, 0.035, -36]); // in strips, so it can bend
   const face = card(), cube = tile(), block = shapes.box(1, 1, 1);
   const paint = (hex: string, glow = 0.55) => lit(hex, { emissive: hex, glow, fog: false }), keyPaint = (hex: string) => lit(hex, { emissive: hex, glow: 0.3, fog: false });
   const ink = { white: lit('#fffdf5', { emissive: '#6d6a80', glow: 0.5, fog: false }), black: lit('#1b1530', { emissive: '#0c0818', glow: 1, fog: false }), done: paint(DONE, 0.8), wrong: paint(WRONG), hot: paint('#ffffff', 1.1), case: lit('#2a1c57', { emissive: '#1a1040', glow: 0.7, fog: false }), felt: paint('#34d399', 1.1) };
   const asks: Record<string, StandardMaterial> = Object.fromEntries([...new Set(Object.values(ASK))].map((hex) => [hex, paint(hex)]));
   const keyAsks: Record<string, StandardMaterial> = Object.fromEntries([...new Set(Object.values(ASK))].map((hex) => [hex, keyPaint(hex)]));
-  for (const m of [...Object.values(ink), ...Object.values(asks), ...Object.values(keyAsks)]) node(root, cube, m, [0, -30, 0]); // each is drawn once before "Go"
+  // The notes are drawn last, over carts and runner alike: what to play is never hidden. (`drawBucket`: higher is drawn earlier.)
+  const onTop = (m: StandardMaterial) => { m.blendType = BLEND_NORMAL; m.opacity = 0.999; m.depthTest = false; m.depthWrite = false; m.update(); return m; }, hot = onTop(paint('#ffffff', 1.1)), noteDone = onTop(paint(DONE, 0.8));
+  Object.values(asks).forEach(onTop); looks(road).drawBucket = 200;
+  for (const m of [hot, noteDone, ...Object.values(ink), ...Object.values(asks), ...Object.values(keyAsks)]) node(root, cube, m, [0, -30, 0]); // each is drawn once before "Go"
 
   // ---- the piano ----
   const board = node(root, undefined, undefined, [0, KEYS_Y, KEYS_Z]); board.setLocalEulerAngles(TILT, 0, 0);
@@ -163,12 +167,15 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
   })]));
   for (const k of o.roam ? Array.from({ length: 9 }, (_, i) => i) : [o.key]) for (const a of ACTIONS) { const c = cueOf(o.skill, k, 0, a); signOf(a, c); for (const note of c.hand) letterOf(nameOf(note, k, 0), true); }
   const trains = [0, 1].map(() => {
-    const sign = labelled(root); write3(sign, letterOf('C', true));
-    const cubes = Array.from({ length: 5 }, () => { const e = node(root), body = node(e, cube, ink.hot), label = labelled(e); label.setLocalPosition(0, 0, 0.53); write3(label, letterOf('C', true)); const look = beamLook(), beam = ribbon(root, 22, look); return { e, body, label, beam, look, x: 0, y: 0, z: 0 }; });
+    const sign = labelled(root); write3(sign, letterOf('C', true)); looks(sign).drawBucket = 90; (looks(sign).material as ShaderMaterial).depthTest = false;
+    const cubes = Array.from({ length: 5 }, () => { const e = node(root), body = node(e, cube, hot), label = labelled(e); label.setLocalPosition(0, 0, 0.53); looks(body).drawBucket = 100; looks(label).drawBucket = 99; (looks(label).material as ShaderMaterial).depthTest = false; write3(label, letterOf('C', true)); const look = beamLook(), beam = ribbon(root, 22, look); looks(beam.entity).drawBucket = 150; return { e, body, label, beam, look, x: 0, y: 0, z: 0 }; });
     return { sign, cubes, row: undefined as Coming['row'] | undefined, cue: undefined as Cue | undefined, hit: -1, from: cubes.map(() => [0, 0, 0]), first: -1 };
   });
   const rings = Array.from({ length: 2 }, () => { const e = node(root, shapes.ring(0.82, 1, 40), paint('#ffffff', 1)); (looks(e).material as StandardMaterial).opacity = 0.99; (looks(e).material as StandardMaterial).blendType = BLEND_ADDITIVEALPHA; looks(e).material.update(); e.setLocalEulerAngles(-90, 0, 0); return { e, t: 9 }; });
-  const state = { t: 0, lit: 0, open: 0, sizes: SIZES.length, kick: 0, flash: 0 };
+  const state = { t: 0, lit: 0, open: 0, sizes: SIZES.length, kick: 0, flash: 0, wave: 9, tint: DONE, x: 0 };
+  // The runner with the body gets the same kind of sign, over their head: which way to go, big, then green once they are there.
+  const coach = labelled(root), words = new Map<string, Texture>(ACTIONS.flatMap((a) => [false, true].map((ok) => [`${a} ${ok}`, print(512, 208, (c) => { c.fillStyle = ok ? DONE : '#160b38'; c.beginPath(); c.roundRect(6, 6, 500, 196, 64); c.fill(); c.lineWidth = 12; c.strokeStyle = ok ? '#ffffff' : ASK[a]; c.stroke(); c.fillStyle = c.strokeStyle = ok ? '#0b3d1f' : ASK[a]; arrow(c, a, 104, 104, 58); write(c, MOVE[a], 326, 106, 118, 300); })] as const))); write3(coach, words.get('home false')!); (looks(coach).material as ShaderMaterial).depthTest = false; looks(coach).drawBucket = 90;
+  let coached = '';
   // Light that runs from a struck key up the road, under the runner, and fades: the note goes where the runner goes.
   const pillars = Array.from({ length: 6 }, () => { const e = node(root, block, paint(DONE, 1)); const m = looks(e).material as StandardMaterial; m.opacity = 0.99; m.blendType = BLEND_ADDITIVEALPHA; m.update(); show(e, false); return { e, t: 9, w: 1 }; });
 
@@ -189,8 +196,8 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
         if (!c || !on || !t.cue) { t.cubes.forEach((q) => { show(q.e, false); show(q.beam.entity, false); }); continue; }
         const isNow = c === first, { action } = c.row, hex = ASK[action], hop = LANE_OF[action] === undefined, gap = hop ? Math.round(runner.x / o.lane) * o.lane : LANE_OF[action]! * o.lane, due = -c.z / speed - LEAD[action], hand = t.cue.hand, n = hand.length;
         if (c.row.done && t.hit < 0) { t.hit = 0; t.cubes.forEach((q, i) => (t.from[i] = [q.x, q.y, q.z])); } else if (!c.row.done && t.hit >= 0) t.hit = -1;
-        if (t.hit >= 0) { t.hit += dt; if (t.hit >= 0.2 && t.hit - dt < 0.2) { // the notes reach the runner: it bursts, the road flares and the camera punches in
-          sparks.burst(o.x + runner.x, 1.2 + runner.y, 0.2, DONE, 26, 8); sparks.burst(o.x + runner.x, 1.4 + runner.y, 0.2, hex, 12, 6); state.kick = 1; state.flash = 1;
+        if (t.hit >= 0) { t.hit += dt; if (t.hit >= 0.07 && t.hit - dt < 0.07) { // the notes reach the runner: it bursts, the road flares and the camera punches in
+          sparks.burst(o.x + runner.x, 1.2 + runner.y, 0.2, DONE, 26, 8); sparks.burst(o.x + runner.x, 1.4 + runner.y, 0.2, hex, 12, 6); state.kick = 1; state.flash = 1; state.wave = 0; state.tint = hex; state.x = o.x + runner.x; bang.sparks(o.x + runner.x, 1.2 + runner.y, 0.2, hex, 34, 1); bang.sparks(o.x + runner.x, 0.9 + runner.y, 0.2, DONE, 14, 0.8);
           const r = rings.sort((a, b) => b.t - a.t)[0]; r.t = 0; r.e.setLocalPosition(runner.x, 0.09, 0); } }
         const heat = isNow ? smooth(1 - Math.abs(due) / 0.45) : 0, late = due < 0, beat = late && isNow ? 0.5 + 0.5 * Math.sin(state.t * 22) : 0;
         let mx = 0, top = 0, zz = 0;
@@ -203,10 +210,11 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
           if (isNow) want.set(key, { hex, heat: smooth(1 - Math.abs(mine) / 0.45), done: t.hit >= 0 });
           const z = Math.min(KEYS_Z - 0.35, KEYS_Z - 0.35 - mine * speed), far = Math.max(1, (9 - z) / FOLD), w = Math.min(1.25, key.w * (key.black ? 1.25 : 0.94)), h = Math.max(w, Math.min(1.05, w * 1.35)), spread = smooth((-z - 13) / 22);
           const x = key.x + (gap + (i - (n - 1) / 2) * w * 1.06 * far - key.x) * spread, y = 0.1 + (h / 2) * far + smooth((z + 5) / 5) * KEYS_Y * 1.1 + (mine < 0 && isNow ? Math.abs(Math.sin(state.t * 9)) * 0.14 : 0);
-          if (t.hit >= 0) { // played: the notes leap into the runner, and the runner goes
-            const k = clamp(t.hit / 0.2), f = t.from[i]; show(q.e, k < 1); q.e.setLocalPosition(f[0] + (runner.x - f[0]) * k, f[1] + (1.1 + runner.y - f[1]) * k + Math.sin(k * Math.PI) * 0.9, f[2] * (1 - k)); const s = 1 - k * 0.6; q.e.setLocalScale(w * s, h * s, 0.5 * s);
+          if (t.hit >= 0) { // played: the notes break, there and then, and the runner goes
+            if (t.hit === dt) { const f = t.from[i], big = Math.min(1.5, Math.max(1, (9 - f[2]) / FOLD)); bang.shatter(o.x + f[0], f[1], f[2], hex, 9, w * 0.62 * big, 0.9); bang.sparks(o.x + f[0], f[1], f[2], hex, 12, 0.9); }
+            show(q.e, false);
           } else { show(q.e, mine > -2.5); Object.assign(q, { x, y, z }); q.e.setLocalPosition(x, y, z); const s = far * (1 + heat * 0.1); q.e.setLocalScale(w * s, h * s, 0.45 * s); }
-          const look = good ? ink.done : asks[hex]; if (looks(q.body).material !== look) looks(q.body).material = look;
+          const look = good ? noteDone : asks[hex]; if (looks(q.body).material !== look) looks(q.body).material = look;
           q.label.setLocalScale(Math.min(0.98, (h / w) * 0.98), Math.min(0.98, w / h), 1);
           mx += (t.hit >= 0 ? gap : x) / n; top = Math.max(top, y + (h / 2) * far); zz += z / n;
           // The ribbon: from the key, under the cube, to the gap in the obstacle.
@@ -235,11 +243,25 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
         const name = look === ink.black; if ((k as Key & { dark?: boolean }).dark !== !name) { (k as Key & { dark?: boolean }).dark = !name; write3(k.label, letterOf(nameOf(k.note, first?.row.key ?? o.key, 0), !name)); }
         k.e.setLocalEulerAngles(k.down * 5, 0, 0);
       }
-      sparks.update(dt);
+      sparks.update(dt); bang.update(dt, speed);
+      state.wave += dt; wave(state.x, 0, state.wave * 58, Math.max(0, 1 - state.wave / 1.1) * 2.2, state.tint); // up the street and over the houses
       for (const r of rings) { r.t += dt; if (show(r.e, r.t < 0.45)) { const s = 0.6 + r.t * 9; r.e.setLocalScale(s, s, 1); fade(r.e, 1 - r.t / 0.45); } }
     },
-    // A cleared obstacle bursts as it reaches the runner, so it never comes through the piano.
-    pop(x: number) { sparks.burst(o.x + x, 1.4, 0.6, DONE, 16, 6); },
+    // A beaten obstacle is knocked out of the way: carts to either side, a hurdle kicked on up the road, a barrier thrown over.
+    knock(kind: 'barrels' | 'beam' | 'crates', parts: Entity[], x: number, z: number, hex: string) {
+      for (const e of parts) {
+        const at = e.getPosition().clone(), side = kind === 'crates' ? Math.sign(at.x - x) || 1 : Math.random() < 0.5 ? -1 : 1, inward = side * x < 0;
+        bang.knock(e, kind === 'crates' ? side * (inward ? 4.5 : 9) : side * 1.5, kind === 'crates' ? (inward ? 11 : 8) : kind === 'beam' ? 10 : 8.5, kind === 'crates' ? -7 : -15);
+        if (kind === 'crates') { bang.shatter(at.x - side * 0.6, 1.3, z, hex, 7, 0.5, 1); bang.sparks(at.x - side * 0.7, 1.2, z + 1, '#ffd9a0', 12); }
+        else { for (const k of [-1, 0, 1]) bang.shatter(x + k * 1.5, kind === 'beam' ? 2.4 : 0.6, z, k ? '#f8fafc' : hex, 4, 0.42, 0.9); bang.sparks(x, kind === 'beam' ? 2.4 : 0.6, z, '#ffd9a0', 20); }
+      }
+    },
+    // What the runner with the body should do next (undefined: nothing near), and whether they are doing it.
+    coach(action: Action | undefined, x: number, up: number, near: number, right: boolean) {
+      if (!show(coach, !!action)) { coached = ''; return; }
+      const id = `${action} ${right}`; if (id !== coached) write3(coach, words.get((coached = id))!);
+      const k = 1.15 + 0.12 * near * Math.sin(state.t * 10.5); coach.setLocalScale(2.45 * k, k, 1); coach.setLocalPosition(x - o.x, 3.15 + up, 0);
+    },
     // A cue was played right: keys flash and sparks fly from them, and a ring spreads from under the runner.
     hit(row: Row, x: number, grade = 'Good!') {
       const t = trains.find((q) => q.row === row); if (t) write3(t.sign, grades.get(grade) ?? grades.get('Good!')!);
