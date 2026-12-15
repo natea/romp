@@ -109,8 +109,16 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     if (t - said.t < 0.7 && rank <= said.rank) return;
     hud.pop(x, y, text, color, 0, size); said = { t, rank, x, y };
   };
+  // A streak that lands is an event: the clock catches its breath, the camera leans in, and the count slams into the middle.
+  const cam = scene.camera.camera!, fov = cam.fov;
+  let punch = 0;
+  const event = (text: string, color: string, size: number, t: number) => {
+    if (mode !== 'zen') { hitStop(150, 0.1); punch = 1; hud.shake(0.8); } // Zen stays calm
+    word(5, 0, 1.2, text, color, size, t); bursts.burst(0, 1.2, 0.6, color, 46, 11);
+  };
+  cleanup(() => { cam.fov = fov; });
   const blade = blades(scene.root, Array.from({ length: n * 2 }, (_, i) => PLAYER_COLORS[i >> 1]));
-  const hands = makeHands(scene, n, undefined, undefined, undefined, 0.55), bursts = makeBursts(scene.root), passed = bestLine(hud, best), chords = chordQuest({ hud, stage, cleanup }, length, 5);
+  const hands = makeHands(scene, n, undefined, undefined, undefined, 0.45), bursts = makeBursts(scene.root), passed = bestLine(hud, best), chords = chordQuest({ hud, stage, cleanup }, length, 5);
   if (probe) Object.assign(window, { __slice: { pieces } }); // test hook: a headless probe watches every piece, every frame
   const total = () => (team ? g.scores[0] : Math.max(g.scores[0], g.scores[1]));
   const notes = () => Array.from({ length: n }, (_, p) => [g.bestSlash[p] >= 3 ? `Best slash: ${g.bestSlash[p]} fruit` : '', g.bestCombo[p] >= 5 ? `Longest combo ×${g.bestCombo[p]}` : '', g.crits[p] ? `${g.crits[p]} critical${g.crits[p] > 1 ? 's' : ''}` : '', chords.note()].filter(Boolean));
@@ -221,12 +229,12 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
       }
       const points = (pc.kind === 'star' ? 5 : 1) * (storm ? 2 : 1) + (crit ? 1 : 0) + Math.floor(++g.combo[p] / 5);
       award(p, points);
-      if (g.combo[p] % 10 === 0) { word(3, pc.x, pc.y + 1.2, `${g.combo[p]} in a row!`, '#b8ff3c', 2, t); hud.shake(0.5); }
+      if (g.combo[p] % 10 === 0) event(`${g.combo[p]} HITS!`, '#ffd23f', 3.4, t);
       g.cut[p]++; g.bestCombo[p] = Math.max(g.bestCombo[p], g.combo[p]); g.assist[p] = Math.max(0, g.assist[p] - 0.04);
       hitSound(pc.kind === 'star' ? 'powerUp' : crit ? 'impactPunch_heavy' : 'impactSoft_heavy', g.combo[p], crit ? 0.9 : 0.7);
       // (No hit-stop on ordinary cuts or criticals: a fast player lands several a second, and the game stuttered.
       // The clock only catches its breath for the rare things — a star, a power-up, a bomb, the melon going off.)
-      if (crit) { g.crits[p]++; if (t - g.lastCrit[p] > 0.5) word(1, pc.x, pc.y + 0.6, 'Critical!', '#ffb020', 1.5, t); g.lastCrit[p] = t; } // one word per swing, not a pile of them
+      if (crit) { g.crits[p]++; if (t - g.lastCrit[p] > 2.5) word(1, pc.x, pc.y + 0.6, 'Critical!', '#ffb020', 1.5, t); g.lastCrit[p] = t; } // one word per swing, not a pile of them
       if (pc.kind === 'star') hitStop(70);
       // One swing, several fruit: the chain stays open for a moment after each cut and pays when it closes.
       const chain = g.chain[i];
@@ -251,7 +259,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     at.forEach((h, i) => {
       const chain = g.chain[i];
       if (chain.n && t >= chain.until) { // the swing is over: pay the chain
-        if (chain.n >= 3) { award(h.p, chain.n); g.bestSlash[h.p] = Math.max(g.bestSlash[h.p], chain.n); word(2, chain.x, chain.y + 0.9, `${chain.n} Fruit Combo +${chain.n}`, chain.n >= 5 ? '#ff4fd8' : '#ffe14d', 1.8 + Math.min(0.8, (chain.n - 3) * 0.2), t); hud.shake(0.35 + Math.min(0.6, (chain.n - 3) * 0.15)); sfx('confirmation', { vol: 0.6 }); }
+        if (chain.n >= 3) { award(h.p, chain.n); g.bestSlash[h.p] = Math.max(g.bestSlash[h.p], chain.n); if (chain.n >= 4) event(`${chain.n} FRUIT COMBO +${chain.n}`, '#ff4fd8', 2.8, t); else { word(2, chain.x, chain.y + 0.9, `${chain.n} Fruit Combo +${chain.n}`, '#ffe14d', 1.8, t); hud.shake(0.35); } sfx('confirmation', { vol: 0.6 }); }
         chain.n = 0;
       }
       if (t < 0 || ending || !h.on || h.speed < SLICE_SPEED) return;
@@ -305,6 +313,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
         half.face.set(half.x, half.y, ax.x, ax.y);
       });
     }
+    punch = Math.max(0, punch - real * 2.2); cam.fov = fov * (1 - 0.09 * Math.sin(Math.min(1, punch) * Math.PI / 2));
     juice.update(real);
     bursts.update(real);
     passed(total());

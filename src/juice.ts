@@ -60,10 +60,9 @@ export function fleshLook(o: Inside) {
         vec3 N = -n; vec2 bump = vec2(noise(uv * 5.0), noise(uv * 5.0 + 7.3)) - 0.5 + 0.15 * (vec2(noise(uv * 23.0), noise(uv * 23.0 + 3.1)) - 0.5);
         N = normalize(N + (uAxis * bump.x + b * bump.y) * 0.6 * inFlesh);
         vec3 L = normalize(vec3(-0.45, 0.7, 0.6)), Hh = normalize(L + vec3(0.0, 0.0, 1.0));
-        c *= 0.7 + 0.42 * max(dot(N, L), 0.0);
+        c *= 0.56 + 0.52 * max(dot(N, L), 0.0);
         c *= mix(1.0, mix(0.5, 1.0, smoothstep(lip, lip + 0.25, edge)), inFlesh); // the flesh sinks into shadow under the skin's lip
-        c *= 1.0 + 0.1 * smoothstep(0.75, 0.0, rr) * inFlesh; // light through the middle
-        float sh = max(dot(N, Hh), 0.0), sheen = smoothstep(0.75, 0.15, length(uv - vec2(-0.3, 0.32) * 1.0)) * 0.12; // wet: glints and a soft sheen
+                float sh = max(dot(N, Hh), 0.0), sheen = smoothstep(0.75, 0.15, length(uv - vec2(-0.3, 0.32) * 1.0)) * 0.08; // wet: glints and a soft sheen
         c += vec3(1.0, 0.98, 0.92) * (pow(sh, 40.0) * 0.45 + sheen) * (1.0 - inRind);
         c = min(c, uFlesh * 1.12 + 0.06 + vec3(pow(sh, 40.0) * 0.45)); // lit, never glowing: the flesh keeps its colour
         vec3 skin = uRind * (0.5 + 0.5 * smoothstep(0.0, uBands.x, edge));
@@ -273,7 +272,7 @@ export function blades(parent: GraphNode, colors: string[]) {
         void main(void) {
           float t = vAlong.x, edge = 1.0 - abs(vAlong.y * 2.0 - 1.0);
           float core = smoothstep(0.3, 0.8, edge), glow = smoothstep(0.0, 0.3, edge);
-          vec3 c = mix(uGlow * 1.6 + 0.25, vec3(1.0), core * (1.0 - 0.6 * t));
+          vec3 c = mix(mix(uGlow, vec3(0.85, 0.9, 1.0), 0.6), vec3(1.0), core * (1.0 - 0.6 * t));
           gl_FragColor = vec4(gammaCorrectOutput(c), glow * (1.0 - t * t) * uOn); }`,
     });
     m.blendType = BLEND_ADDITIVEALPHA; m.depthWrite = false; m.cull = CULLFACE_NONE;
@@ -293,7 +292,7 @@ export function blades(parent: GraphNode, colors: string[]) {
       const want = Math.min(1, Math.max(0, (h.speed - 1.2) / 8));
       b.power = want > b.power ? want : Math.max(want, b.power - dt * 7);
       b.look.setParameter('uOn', Math.min(1, b.power * 2.5));
-      const pos = b.strip.positions, W = 0.08 + 0.2 * b.power;
+      const pos = b.strip.positions, W = 0.06 + 0.15 * b.power;
       let j = 0;
       for (let k = 0; k < BLADE; k++) { // resample the path at even steps back in time, head first
         const age = (k / (BLADE - 1)) * BLADE_TIME * (0.4 + 0.6 * b.power), at = now - age;
