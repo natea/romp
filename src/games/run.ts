@@ -9,7 +9,7 @@ import { ACTIONS, DUEL_ROUND, KEYS, beatClock, beatsOf, LANE_OF, SIZES, course, 
 import { APART, LEAD, highway, type Coming } from '../highway.ts';
 import { midi, onNotes } from '../midi.ts';
 import { pitch } from '../chords.ts';
-import { node } from '../engine.ts';
+import { node, part } from '../engine.ts';
 import { FAR, LANE, makeWorld, type Kind } from '../world.ts';
 import { audio, chordQuest, hitSound, music, round, say, scoreHud, sfx, type Game } from '../kit.ts';
 import { cast, view, type Body } from '../runner.ts'; // the runners themselves, the camera and every effect
@@ -30,6 +30,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
   // The places, obstacles and coins are in world.ts; this file is the runners and the rules.
   const root = node(scene.root);
   const [{ build, world }, crew] = await Promise.all([makeWorld({ scene, root, n, stage, trackX, view, horizon: duel ? 0.683 : undefined }), cast(scene, hud, { n, lane: LANE, far: FAR, trackX })]);
+  if (!duel) part(n === 1 ? 3.2 : 7.4, 1); // the street parts around the chase camera (the duel's camera has its own rule)
   const things: Thing[][] = Array.from({ length: n }, () => []), { runners } = crew;
 
   const length = duel ? DUEL_ROUND : ROUND;
@@ -150,6 +151,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
         if (!th.live) continue;
         if (th.at === undefined) th.z += move; // (a duel's are placed by the beat, above)
         th.obj.setLocalPosition(trackX(p), 0, th.z);
+        if (!duel && (th.kind === 'crates' || th.kind === 'beam') && th.z > WINDOW) th.obj.setLocalScale(1, Math.max(0.02, 1 - (th.z - WINDOW) / 1.8), 1); // beaten: it drops flat behind you, and never hides you from the camera
         const near = Math.abs(th.z) < WINDOW;
         if (th.kind === 'coins') {
           th.parts.forEach((c, k) => {

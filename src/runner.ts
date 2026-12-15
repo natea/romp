@@ -1,7 +1,7 @@
 // The runners, the camera that follows them, and everything that happens because of them: dust, splinters, sparkle, wind.
 // run.ts decides what happened (a barrel cleared, a coin taken, a crash); this file decides how it looks, sounds and feels.
 // A runner IS the player's body: where it is and how high it is comes straight from `pl` every frame, never eased away.
-import { CULLFACE_FRONT, type AnimTrack, type Asset, type ContainerResource, type MeshInstance, type StandardMaterial } from 'playcanvas';
+import { CULLFACE_FRONT, Texture, type AnimTrack, type Asset, type ContainerResource, type MeshInstance, type StandardMaterial } from 'playcanvas';
 import { isAir, isLow, players, type Player } from './pose.ts';
 import { boundsOf, color, fade, own, flat, glowAs, glowLook, instanced, instantiate, node, shade, shapes, show, type Scene, type View } from './engine.ts';
 import { PLAYER_COLORS, bursts as makeBursts, hitSound, hitStop, sfx, type Hud } from './kit.ts';
@@ -10,9 +10,9 @@ export type Body = Pick<Player, 'present' | 'lift' | 'liftV' | 'steer'>;
 export type Hit = 'barrels' | 'beam' | 'crates';
 // The chase camera, measured off the reference: high and well back, looking down the road, so the runner is a small,
 // whole figure low in the frame (about a sixth of its height, feet three-quarters of the way down) and the road ahead is open.
-// x: a little off to the side, a three-quarter view. near: nothing within 5 m of the lens is drawn (the runner is 11 m away),
-// so a house, a tree or an arch the camera passes never fills the screen with one block of colour.
-const CAM = { x: 0.6, y: 6.2, z: 10.2, lookY: 0.2, lookZ: -16, near: 5 };
+// x: a little off to the side, a three-quarter view. The street parts
+// around it (see `part` in engine.ts), so no house, tree or arch fills the screen.
+const CAM = { x: 0.6, y: 6.2, z: 10.2, lookY: 0.2, lookZ: -16, near: 1.5 };
 export const view: View = { position: [CAM.x, CAM.y, CAM.z], fov: 55, near: CAM.near, far: 140, lookAt: [0, CAM.lookY, CAM.lookZ] };
 const DEG = 180 / Math.PI;
 const easeFlip = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
@@ -21,9 +21,26 @@ const easeFlip = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 const PEOPLE = ['/assets/people/character-female-c.glb', '/assets/people/character-male-a.glb'];
 const MOVES = ['sprint', 'jump', 'fall', 'crouch', 'die'] as const;
 type Move = (typeof MOVES)[number];
+// Their clothes, repainted in code over the model's palette (32 px cells: column, first row, rows, top and bottom colour), so
+// they are the brightest thing on a grey road: [body, head] for each kid.
+type Cell = [number, number, number, string, string];
+const WEAR: [Cell[], Cell[]][] = [
+  [[[1, 4, 4, '#38d6ff', '#0a7bff'], [3, 12, 4, '#ffe14a', '#ff9d0a'], [15, 8, 4, '#ffffff', '#ffd9ec']], [[3, 12, 4, '#ff6fb5', '#e0187a'], [15, 8, 4, '#ffe14a', '#ffb703']]],
+  [[[9, 8, 4, '#5dff9b', '#00b86b'], [1, 4, 4, '#ffe14a', '#ff9d0a']], [[5, 12, 4, '#ffe14a', '#ffb703']]],
+];
+const LINES = ['#eef0ff', '#e9fff4'];
 const TALL = 2.0, LINE = 1.075;
 // Alone, the kid turns a touch toward the camera (which stands off to the right), so a face and an arm show past the hair.
 const FACE = [10, 0];
+
+function dressed(from: Texture, cells: Cell[]) {
+  const c = document.createElement('canvas'), x = c.getContext('2d')!; c.width = from.width; c.height = from.height;
+  x.drawImage(from.getSource() as unknown as CanvasImageSource, 0, 0);
+  const u = c.width / 16;
+  for (const [col, row, rows, top, foot] of cells) { const g = x.createLinearGradient(0, row * u, 0, (row + rows) * u); g.addColorStop(0, top); g.addColorStop(1, foot); x.fillStyle = g; x.fillRect(col * u, row * u, u, rows * u); }
+  const t = own(new Texture(from.device, { width: c.width, height: c.height, format: from.format, mipmaps: true }));
+  t.setSource(c); return t;
+}
 
 export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number; far: number; trackX: (p: number) => number }) {
   const { n, lane, far, trackX } = o, kids = await Promise.all(Array.from({ length: n }, (_, p) => instantiate(PEOPLE[p % PEOPLE.length]))), shells = await Promise.all(Array.from({ length: n }, (_, p) => instantiate(PEOPLE[p % PEOPLE.length])));
@@ -49,11 +66,10 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     });
     for (const name of MOVES) anim.assignAnimation(name, tracks.find((track) => track.name === name)!);
     // Readable from across a room: the kid is lit a little from within so the side away from the sun never goes muddy,
-    // and wears a thick outline in their player colour — a second copy of them, a touch bigger, drawn inside-out in
+    // and wears a thick pale outline (the ring under them carries the player colour) — a second copy of them, a touch bigger, drawn inside-out in
     // one flat colour, moving in step. Cartoon games do exactly this, and it is what makes a small figure pop off a busy street.
-    const lifted = new Map<StandardMaterial, StandardMaterial>();
-    for (const mi of meshes) { const was = mi.material as StandardMaterial; if (!lifted.has(was)) { const m = own(was.clone()); m.emissiveMap = m.diffuseMap; m.emissive = color('#ffffff'); m.emissiveIntensity = 0.3; m.update(); lifted.set(was, m); } mi.material = lifted.get(was)!; }
-    const line = flat(PLAYER_COLORS[p]); line.cull = CULLFACE_FRONT; line.update();
+    for (const mi of meshes) { const was = mi.material as StandardMaterial, m = own(was.clone()); m.diffuseMap = dressed(was.diffuseMap!, WEAR[p % WEAR.length][mi.node.name.startsWith('head') ? 1 : 0]); m.emissiveMap = m.diffuseMap; m.emissive = color('#ffffff'); m.emissiveIntensity = 0.42; m.update(); mi.material = m; }
+    const line = flat(LINES[p]); line.cull = CULLFACE_FRONT; line.update();
     const shell = shells[p].entity, rim = node(body, undefined, undefined, [0, TALL / 2, 0]);
     rim.setLocalScale(LINE, LINE, LINE);
     shell.setLocalScale(k, k, k); shell.setLocalPosition(0, -(box.center.y - box.halfExtents.y) * k - TALL / 2, 0); shell.setLocalEulerAngles(0, 180, 0);

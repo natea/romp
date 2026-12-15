@@ -40,15 +40,26 @@ export const app = new AppBase(canvas);
 // Every vertex is pushed sideways and up or down by the square of how far ahead of the runner it is, so the road ahead
 // sweeps left and right and rolls over crests, things come over the horizon instead of popping in, and it costs nothing:
 // a line in the vertex shader. Patched into the engine's own transform so every lit model bends; our shaders use BENT.
-export const BENT = `uniform vec2 uBend; vec3 bent(vec3 w) { float d = max(0.0, -w.z - 1.0); return w + vec3(uBend, 0.0) * d * d; }`;
+// The street also parts around the chase camera (`part`): past the runner, what stands beside the road slides outwards and what
+// hangs over it lifts, so houses, trees and arches leave the picture whole instead of filling it or being cut open by the lens.
+// A thing with its own place beside the road (a tree: its origin is out there) moves as one; a whole street in one mesh opens like a funnel.
+export const BENT = `uniform vec2 uBend; uniform vec2 uPart; vec3 bent(vec3 w, vec3 o) {
+  float d = max(0.0, -w.z - 1.0), side = smoothstep(uPart.x - 0.3, uPart.x, abs(w.x)), own = step(uPart.x, abs(o.x));
+  float s = uPart.y * smoothstep(1.3, 6.0, mix(w.z, o.z, own));
+  return w + vec3(uBend, 0.0) * d * d + mix(vec3(sign(w.x) * side * 5.0, smoothstep(3.5, 4.1, w.y) * (1.0 - side) * 5.0, 0.0), vec3(sign(o.x) * 7.0, 0.0, 0.0), own) * s; }
+  // (Sparks, confetti, glows and shades only follow the curve.)
+  vec3 bent(vec3 w) { float d = max(0.0, -w.z - 1.0); return w + vec3(uBend, 0.0) * d * d; }`;
 {
   const chunks = ShaderChunks.get(device, SHADERLANGUAGE_GLSL), was = chunks.get('transformVS')!, at = 'vec4 posW = modelMatrix * vec4(localPos, 1.0);';
   if (!was.includes(at)) throw Error('the engine changed: transformVS has no world position to bend');
-  chunks.set('transformVS', BENT + '\n' + was.replace(at, `${at} posW.xyz = bent(posW.xyz);`));
+  chunks.set('transformVS', BENT + '\n' + was.replace(at, `${at} posW.xyz = bent(posW.xyz, modelMatrix[3].xyz);`));
 }
 const bendAt = device.scope.resolve('uBend'), bendNow = new Float32Array(2);
 export const bend = (x: number, y: number) => { bendNow[0] = x; bendNow[1] = y; bendAt.setValue(bendNow); };
 bend(0, 0);
+const partAt = device.scope.resolve('uPart'), partNow = new Float32Array(2);
+export const part = (edge: number, amount: number) => { partNow[0] = edge; partNow[1] = amount; partAt.setValue(partNow); };
+part(0, 0);
 
 // Quality steps down by itself, once, for the rest of the session: if the frame rate sags, drop to 1x resolution and
 // lose the bloom. Responsiveness beats gloss — and a device that could not hold it in one game will not in the next.
@@ -732,7 +743,7 @@ export function begin(view?: View): Scene {
   root.addChild(sun);
   app.scene.ambientLight = new Color(0.45, 0.45, 0.45);
   app.scene.fog.type = FOG_NONE;
-  bend(0, 0);
+  bend(0, 0); part(0, 0);
   app.root.addChild(root);
   const cleanups: (() => void)[] = [];
   live = { root, t: 0, warm: 0, hidden: [], cleanups };
@@ -774,7 +785,7 @@ export function end() {
   owned = [];
   live = null;
   app.scene.fog.type = FOG_NONE;
-  bend(0, 0);
+  bend(0, 0); part(0, 0);
   app.autoRender = false;
   canvas.style.visibility = '';
 }
