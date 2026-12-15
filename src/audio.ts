@@ -106,7 +106,7 @@ export function whoosh(power = 0.5) {
 
 // Play one of a family's samples at random, slightly re-pitched each time so repeats never sound machine-gunned.
 export function sfx(family: string, { vol = 0.8, rate = 1, jitter = 0.08 } = {}) {
-  if (family === 'confirmation' && band && m.style) { const at = audio().currentTime; chime(2, vol * 0.3, 'bell', at); chime(4, vol * 0.3, 'bell', at + 0.07); return 0.3; } // "yes!" in the band's key
+  if (family === 'confirmation' && band && m.style) { const at = audio().currentTime; chime(2, vol * 0.2, 'bell', at); chime(4, vol * 0.2, 'bell', at + 0.07); return 0.3; } // "yes!" in the band's key
   const set = buffers.get(family);
   if (!set) return false;
   const src = audio().createBufferSource(), g = audio().createGain();
@@ -305,7 +305,7 @@ function heard(pressed?: number) {
   const was = m.chord;
   m.chord = harmonise(m.held, m.tonic, pressed, m.chord);
   const ok = new Set(safeTones(m.chord, m.held));
-  hush((t) => !ok.has(t.midi % 12) || m.held.some((h) => clashes(h, t.midi))); // anything that would rub against the piano goes, now
+  hush((t) => !ok.has(t.midi % 12) || m.held.some((h) => clashes(h, t.midi)), 0.005); // anything that would rub against the piano goes, now
   if (!same(m.chord, was) || !m.padChord) pad(now, true);
 }
 function pad(at: number, now = false) {
@@ -375,7 +375,7 @@ export function reward(family: string, combo: number, vol: number) {
   else if (family === 'phaseJump' && combo >= 5 && combo % 5 === 0) crowd('applause', 0.35);
   if (!band) return false;
   if (family === 'pepSound') { chime(Math.max(0, combo - 1), Math.min(0.2, vol * 0.3), 'coin'); return true; }
-  if (family === 'phaseJump') { sfx(family, { vol, jitter: 0.02 }); chime(Math.min(combo, 12), vol * 0.3); return true; }
+  if (family === 'phaseJump') { sfx(family, { vol, jitter: 0.02 }); chime(Math.min(combo, 12), vol * 0.2); return true; }
   return false;
 }
 
