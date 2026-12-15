@@ -181,7 +181,15 @@ th { color: var(--ink-dim); font-weight: 500; font-size: 1rem; } td.lead, .lead 
   background: linear-gradient(90deg, var(--p1) calc(var(--split) - 0.6rem), #fff calc(var(--split) - 0.6rem), #fff calc(var(--split) + 0.6rem), var(--p2) calc(var(--split) + 0.6rem)); box-shadow: 0 0.25rem 0 rgba(0, 0, 0, 0.35); transition: --split 0.5s; }
 .race b { position: absolute; left: var(--split); top: 50%; width: 2.2rem; height: 2.2rem; margin: -1.1rem 0 0 -1.1rem; border-radius: 50%; background: #fff; border: 0.25rem solid rgba(18, 10, 46, 0.9); box-shadow: 0 0 1.4rem rgba(255, 255, 255, 0.8); transition: left 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
 .race span { position: absolute; left: var(--split); top: 1.7rem; transform: translateX(-50%); font-weight: 700; font-size: 2.4rem; white-space: nowrap; color: #fff; paint-order: stroke fill; -webkit-text-stroke: 0.4rem rgba(20, 9, 58, 0.92); transition: left 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
-.race span[data-lead='a'] { color: var(--p1); } .race span[data-lead='b'] { color: var(--p2); }
+.stage[data-lead='a'] .race span { color: var(--p1); } .stage[data-lead='b'] .race span { color: var(--p2); }
+.race em { position: absolute; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 2.4rem; line-height: 1; } .race em:first-child { right: calc(100% + 0.5rem); } .race em:nth-child(2) { left: calc(100% + 0.5rem); }
+/* Each side's card: whose it is, small, over the points, big. The leader's card is crowned and lit. */
+.side { --tone: var(--p1); position: absolute; top: 1.5rem; left: 2rem; min-width: 12rem; padding: 0.5rem 1.6rem 0.6rem; text-align: center; border-radius: 1.6rem; background: rgba(18, 10, 46, 0.84); border: 0.28rem solid var(--tone); pointer-events: none; transition: box-shadow 0.3s; }
+.side.p2 { --tone: var(--p2); left: auto; right: 2rem; } .side small { display: block; font-size: 1.5rem; font-weight: 600; line-height: 1.2; color: #fff; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side .hud.score { position: static; padding: 0; border: 0; border-radius: 0; background: none; font-size: 4.4rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.side i { position: absolute; top: -1.5rem; right: -1.3rem; font-style: normal; font-size: 3.2rem; line-height: 1; rotate: 18deg; scale: 0; transition: scale 0.4s cubic-bezier(0.34, 1.56, 0.64, 1); } .side.p2 i { right: auto; left: -1.3rem; rotate: -18deg; }
+.stage[data-lead='a'] .side.p1, .stage[data-lead='b'] .side.p2 { box-shadow: 0 0 2rem -0.2rem var(--tone); } .stage[data-lead='a'] .side.p1 i, .stage[data-lead='b'] .side.p2 i { scale: 1; }
+.duel-stage .hud.hint { top: 10.4rem; }
 .pops { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .pops span { position: absolute; opacity: 0; font-weight: 700; font-size: 2.3rem; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 0.42rem rgba(20, 9, 58, 0.92); text-shadow: 0 0.22rem 0 rgba(0, 0, 0, 0.45); }
 .hud.hint { top: 6.4rem; font-size: 1.9rem; padding: 0.1rem 1.2rem; border-radius: 1.5rem; background: rgba(255, 255, 255, 0.92); color: #14093a; text-shadow: none; }

@@ -8,8 +8,9 @@ import { BENT, app, color, fade, lit, node, own, ribbon, shapes, show, type Scen
 import { bursts } from './kit.ts';
 
 // Seconds before the obstacle when the cubes land on the keys: time enough to get there, and the middle of what a hop forgives.
-export const LEAD: Record<Action, number> = { left: 0.95, home: 0.95, right: 0.95, jump: 0.55, duck: 0.55 };
-export const APART = 0.42; // seconds between the two notes of a pair
+// Two beats for a lane, one for a hop, at the band's 100 a minute (a check holds them to it), so notes land on the beat as their obstacles do.
+export const LEAD: Record<Action, number> = { left: 1.2, home: 1.2, right: 1.2, jump: 0.6, duck: 0.6 };
+export const APART = 0.6; // seconds between the two notes of a pair
 export const ASK: Record<Action, string> = { left: '#ffd83d', home: '#ffd83d', right: '#ffd83d', jump: '#ff5fa8', duck: '#4fd8ff' };
 const DONE = '#3dff8f', WRONG = '#ff5a4d', WIDE = 6.0, KEYS_Z = 2.0, KEYS_Y = 0.62, KEY_LONG = 1.6, TILT = 11, FOLD = 13; // FOLD: from this far away things are drawn larger than they are, to be read
 const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'], BLACK = [1, 3, 6, 8, 10];
@@ -71,16 +72,16 @@ function glass(half: number, lane: number) {
     vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec3 vAt; varying float vZ; ${BENT}
       void main(void) { vAt = vertex_position; vec4 w = matrix_model * vec4(vertex_position, 1.0); vZ = w.z; gl_Position = matrix_viewProjection * vec4(bent(w.xyz), 1.0); }`,
     fragmentGLSL: `#include "gammaPS"
-      varying vec3 vAt; varying float vZ; uniform float uDrive; uniform float uLane; uniform float uHalf; uniform vec3 uEdge; uniform float uOpen; uniform vec3 uTint; uniform float uLit;
+      varying vec3 vAt; varying float vZ; uniform float uDrive; uniform float uBeat; uniform float uLane; uniform float uHalf; uniform vec3 uEdge; uniform float uOpen; uniform vec3 uTint; uniform float uLit;
       void main(void) {
         float far = clamp((-vZ - 34.0) / 34.0, 0.0, 1.0), soft = 0.015 + max(0.0, 8.0 - vZ) * 0.0032, z = vZ - uDrive;
-        float bar = smoothstep(0.10 + soft * 2.0, 0.0, abs(fract(z / 6.5) - 0.5) * 6.5), line = smoothstep(0.035 + soft, 0.035 - soft, abs(abs(vAt.x) - uLane * 0.5)), edge = smoothstep(0.10 + soft, 0.10 - soft, uHalf - abs(vAt.x)), halo = exp(-(uHalf - abs(vAt.x)) * 2.6);
+        float bar = smoothstep(0.10 + soft * 2.0, 0.0, abs(fract(z / uBeat + 0.5) - 0.5) * uBeat), line = smoothstep(0.035 + soft, 0.035 - soft, abs(abs(vAt.x) - uLane * 0.5)), edge = smoothstep(0.10 + soft, 0.10 - soft, uHalf - abs(vAt.x)), halo = exp(-(uHalf - abs(vAt.x)) * 2.6);
         float lane = smoothstep(uLane * 0.5, uLane * 0.5 - 0.5, abs(vAt.x - uOpen * uLane)); // the lane to be in, washed in the colour of the cue
         vec3 c = vec3(0.018, 0.012, 0.055) + vec3(0.05, 0.04, 0.14) * bar + vec3(0.16, 0.14, 0.36) * line + uEdge * (edge * 0.95 + halo * 0.16) + uTint * lane * uLit * (0.42 + 0.18 * bar);
         gl_FragColor = vec4(gammaCorrectOutput(c), 0.93 * (1.0 - far));
       }` }));
   m.blendType = BLEND_NORMAL; m.depthWrite = false; m.cull = CULLFACE_NONE;
-  m.setParameter('uDrive', 0); m.setParameter('uLane', lane); m.setParameter('uHalf', half); m.setParameter('uEdge', rgb('#34d399')); m.setParameter('uOpen', 0); m.setParameter('uTint', rgb(ASK.home)); m.setParameter('uLit', 0); m.update();
+  m.setParameter('uDrive', 0); m.setParameter('uBeat', 7.8); m.setParameter('uLane', lane); m.setParameter('uHalf', half); m.setParameter('uEdge', rgb('#34d399')); m.setParameter('uOpen', 0); m.setParameter('uTint', rgb(ASK.home)); m.setParameter('uLit', 0); m.update();
   return m;
 }
 const beamLook = () => {
@@ -174,8 +175,10 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
   lay(o.key, 0);
   return {
     // `coming`: the obstacles ahead, nearest first. `runner`: where the musician's runner is, across its own road.
-    update(dt: number, coming: Coming[], held: Set<number>, speed: number, drive: number, runner: { x: number; y: number }, ready: boolean) {
-      state.t += dt; glassLook.setParameter('uDrive', drive);
+    update(dt: number, coming: Coming[], held: Set<number>, speed: number, band: { at: number; beat: number }, runner: { x: number; y: number }, ready: boolean) {
+      state.t += dt;
+      // The bars on the road are the beats: each reaches the keys as its beat sounds, with the notes riding on them. The rim breathes in time.
+      const phase = band.at - Math.floor(band.at), pulse = (1 - phase) ** 3, metres = speed * band.beat; glassLook.setParameter('uBeat', metres); glassLook.setParameter('uDrive', KEYS_Z - 0.35 + phase * metres);
       const first = coming[0]; if (first) lay(first.row.key, first.row.size);
       const down = new Set([...held].map((n) => keyFor(n)).filter((k) => !!k)), want = new Map<Key, { hex: string; heat: number; done: boolean }>();
       // A row keeps its train as it moves up from "next" to "now".
@@ -223,7 +226,7 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
       const lane = first && LANE_OF[first.row.action]; state.lit += ((first && lane !== undefined && ready ? 1 : 0) - state.lit) * Math.min(1, dt * 9);
       if (first && lane !== undefined) { glassLook.setParameter('uOpen', lane); glassLook.setParameter('uTint', rgb3(first.row.done ? DONE : ASK[first.row.action])); }
       state.kick = Math.max(0, state.kick - dt * 5); state.flash = Math.max(0, state.flash - dt * 3);
-      glassLook.setParameter('uLit', state.lit * (first?.row.done ? 1.5 : 1) + state.flash * 0.8); glassLook.setParameter('uEdge', edgeAt(state.flash));
+      glassLook.setParameter('uLit', state.lit * (first?.row.done ? 1.5 : 1) + state.flash * 0.8); glassLook.setParameter('uEdge', edgeAt(Math.max(state.flash, pulse * 0.3)));
       for (const q of pillars) { q.t += dt; if (show(q.e, q.t < 0.5)) { const k = q.t / 0.5, long = 1 + Math.sqrt(k) * 18, tail = k * k * 14; q.e.setLocalScale(q.w * (1 - k * 0.4), 0.03, long - tail); q.e.setLocalPosition(q.e.getLocalPosition().x, 0.075, KEYS_Z - 0.6 - tail - (long - tail) / 2); fade(q.e, 1 - k * k); } }
       for (const k of keys) {
         const w = want.get(k), on = down.has(k); k.down += ((on ? 1 : 0) - k.down) * Math.min(1, dt * 30); k.flash = Math.max(0, k.flash - dt * 4);

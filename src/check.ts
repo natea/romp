@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { assignSlots, frameClock, standingY, handInZone, isAir, isLow, palm, leanOf, limbAngles, OneEuro, poseMatch, tuning } from './pose.ts';
-import { ACTIONS, KEYS, SIZES, SKILLS, course, cueOf, earOf, puppet } from './duel.ts';
+import { ACTIONS, KEYS, SIZES, SKILLS, beatClock, beatsOf, course, cueOf, earOf, gapOf, puppet } from './duel.ts';
 import { CHORDS, CHORD_TIME, chordEar, chordNotes, chordPrompts, isChord, spellChord } from './chords.ts';
 import { summary, DAY_GOAL } from './stats.ts';
 import { chordOf, clashes, harmonise, safeTones } from './harmony.ts';
@@ -239,6 +239,17 @@ SKILLS.forEach((_, skill) => KEYS.forEach((key, k) => SIZES.forEach((_, size) =>
     const hand = Array.from({ length: 1 + (trial % 5) }, () => 48 + Math.floor(Math.random() * 30)), c = harmonise(hand, trial % 12);
     for (const n of safeTones(c, hand)) for (const h of hand) assert.ok(!clashes(n, h) || hand.some((x) => x % 12 === n));
   }
+}
+
+{ // Chord Duel keeps the band's time: gaps and leads are whole beats, and the road's clock settles on the sound clock without a jerk.
+  const bpm = +/duel: \{ bpm: (\d+)/.exec(readFileSync(new URL('./audio.ts', import.meta.url), 'utf8'))![1], beat = 60 / bpm, road = readFileSync(new URL('./highway.ts', import.meta.url), 'utf8');
+  const leads = [...(/LEAD: .*?= \{(.*?)\}/.exec(road)![1] + /APART = [\d.]+/.exec(road)![0].replace('APART =', ',:')).matchAll(/: ?([\d.]+)/g)].map((m) => +m[1] / beat);
+  assert.equal(leads.length, 6); for (const l of leads) assert.ok(Math.abs(l - Math.round(l)) < 1e-6 && l >= 1, `lead of ${l} beats`);
+  for (const pace of [1, 2, 3]) for (let skill = 0; skill < SKILLS.length; skill++) for (let steps = 0; steps < 20; steps++) { const n = beatsOf(gapOf(pace, steps, skill), beat); assert.ok(Number.isInteger(n) && n * beat >= 2 && Math.abs(n * beat - gapOf(pace, steps, skill)) <= beat, `${pace} ${skill} ${steps}`); }
+  const { c, tick } = beatClock(beat); let heard = 1.23; tick(1 / 60, heard); assert.ok(Math.abs(c.at - heard) < 1e-9);
+  heard += 0.2; for (let i = 0; i < 240; i++) { const step = tick(1 / 60, (heard += 1 / 60)); assert.ok(step > 0.7 / 60 && step < 1.3 / 60); } // a hitch: caught up smoothly
+  assert.ok(Math.abs(c.off) < 0.005, `settled, ${c.off}`);
+  const was = c.at; for (let i = 0; i < 60; i++) tick(1 / 60, null); assert.ok(Math.abs(c.at - was - 1) < 1e-6); // no sound: plain time
 }
 
 // The public demo must offer only playable games, goals, and attainable badges.

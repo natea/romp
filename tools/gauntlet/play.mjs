@@ -50,11 +50,15 @@ const players = (miss) => p.evaluate((miss) => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms)), keys = {}; window.seen = []; window.frames = [];
   const key = (k, on) => { if (!!keys[k] === on) return; keys[k] = on; dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { key: k })); };
   const note = (what) => seen.push({ what, at: performance.now() - (window.T0 ?? performance.now()) });
-  let last = 0; const f = (t) => { if (last && window.T0) frames.push(t - last); last = t; requestAnimationFrame(f); }; requestAnimationFrame(f);
+  // On the beat? Each time an obstacle of the duel reaches its runner, or a note its keys: how far from the band's beat, in ms, by the sound clock.
+  window.onbeat = []; const was = new WeakMap(); let due; const watch = () => { const r = window.__run, s = window.__sound, m = s?.music(), c = s?.ctx(); if (!r?.cue || !m?.style?.follow || !c) return; const beat = 60 / m.style.bpm, at = c.currentTime - (c.outputLatency || c.baseLatency || 0) - m.start, mark = (what, ago) => { const x = (at - ago) / beat; onbeat.push({ what, ms: Math.round((x - Math.round(x)) * beat * 1000) }); };
+    for (const x of r.things[0]) { const p = was.get(x); if (p && p.z < 0 && x.z >= 0 && x.z > p.z) mark('obstacle', (x.z / (x.z - p.z)) * (at - p.at)); was.set(x, { z: x.z, at }); }
+    const q = r.cue(), row = r.way.upcoming()[0]; if (due && due.row === row && due.v > 0 && q.due <= 0) mark('note', -q.due); due = { row, v: q.due }; };
+  let last = 0; const f = (t) => { watch(); if (last && window.T0) frames.push(t - last); last = t; requestAnimationFrame(f); }; requestAnimationFrame(f);
   let busy = false, lane = 0, fumble = new WeakMap();
   setInterval(async () => { // the pianist: plays what the cubes ask for, when they reach the keys, a little early or late
     const cue = window.__run?.cue?.(); if (!cue || busy || cue.done || !document.querySelector('.stage')) return;
-    const row = __run.way.upcoming()[0]; if (!row || row.bot === 1) return;
+    const row = __run.way.upcoming()[0]; if (!row || row.bot === 1 || ('row' in cue && cue.row !== row)) return; // (for a frame after a row has passed, the cue is still the old one)
     if (row.bot === undefined) { row.bot = Math.random() < miss ? 1 : (Math.random() - 0.4) * 0.3; } if (row.bot === 1 || cue.due > row.bot + cue.apart) return;
     busy = true; row.bot = 1; note(`piano ${cue.action}`); const hop = cue.action === 'jump' || cue.action === 'duck';
     for (const n of cue.notes) { send(0x90, n, 75 + Math.random() * 25); await wait(cue.apart ? cue.apart * 1000 : 8 + Math.random() * 10); } await wait(hop ? 700 : 500); for (const n of cue.notes) send(0x80, n, 0); await wait(40); busy = false;
@@ -101,7 +105,7 @@ if (scene === 'menus') {
     rec.ondataavailable = (e) => parts.push(e.data); rec.start(500); window.T0 = performance.now(); await new Promise((r) => setTimeout(r, ms)); await new Promise((r) => { rec.onstop = r; rec.stop(); }); window.blob = new Blob(parts);
   }, secs * 1000);
   await go(); await p.evaluate(() => window.__sound?.startMeter()); await grab;
-  Object.assign(stats, await p.evaluate(() => { const s = [...(window.frames ?? [])].sort((a, b) => a - b), at = (q) => +(s[Math.floor(s.length * q)] ?? 0).toFixed(1); return { frameMs: { p50: at(0.5), p95: at(0.95), p99: at(0.99), worst: at(0.9999), over25: s.filter((x) => x > 25).length, count: s.length, slowAt: frames.reduce((a, x, i) => (x > 50 ? [...a, `${(frames.slice(0, i).reduce((q, y) => q + y, 0) / 1000).toFixed(1)}s:${Math.round(x)}ms`] : a), []).slice(0, 12) }, scores: [...document.querySelectorAll('.hud.score')].map((e) => e.textContent), duel: window.__run?.way ? { ...window.__run.d } : undefined, seen: window.seen }; }));
+  Object.assign(stats, await p.evaluate(() => { const s = [...(window.frames ?? [])].sort((a, b) => a - b), at = (q) => +(s[Math.floor(s.length * q)] ?? 0).toFixed(1); return { frameMs: { p50: at(0.5), p95: at(0.95), p99: at(0.99), worst: at(0.9999), over25: s.filter((x) => x > 25).length, count: s.length, slowAt: frames.reduce((a, x, i) => (x > 50 ? [...a, `${(frames.slice(0, i).reduce((q, y) => q + y, 0) / 1000).toFixed(1)}s:${Math.round(x)}ms`] : a), []).slice(0, 12) }, scores: [...document.querySelectorAll('.hud.score')].map((e) => e.textContent), duel: window.__run?.way ? { ...window.__run.d } : undefined, offBeat: ['obstacle', 'note'].map((k) => { const v = (window.onbeat ?? []).filter((x) => x.what === k).map((x) => x.ms), a = v.map(Math.abs).sort((x, y) => x - y); return { what: k, count: v.length, medianMs: a[a.length >> 1], worstMs: a[a.length - 1], ms: v }; }), seen: window.seen }; }));
   const [dl] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'x.webm'; a.click(); })]); await dl.saveAs(join(out, 'raw.webm'));
   const ff = (...a) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...a]); ff('-i', join(out, 'raw.webm'), '-vf', 'fps=60', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', join(out, 'play.mp4')); rmSync(join(out, 'raw.webm'));
   ff('-i', join(out, 'play.mp4'), '-vf', `fps=12/${secs},scale=640:-1,tile=4x3`, '-frames:v', '1', join(out, 'sheet.jpg'));

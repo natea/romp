@@ -67,7 +67,7 @@ function Stage({ n, stage, mode, team, best, duel, onEnd, load }: GameProps & { 
       const bar = els.current.race, gap = els.current.raceGap; if (!bar || !gap) return;
       const d = a - b; if (d === was) return;
       bar.style.setProperty('--split', `${50 + Math.max(-1, Math.min(1, d / 40)) * 46}%`);
-      gap.textContent = d ? `${d > 0 ? '🏃' : '🎹'} +${Math.abs(d)}` : 'Level'; gap.dataset.lead = d > 0 ? 'a' : d < 0 ? 'b' : '';
+      gap.textContent = d ? `+${Math.abs(d)}` : 'Tied!'; els.current.stage!.dataset.lead = d > 0 ? 'a' : d < 0 ? 'b' : ''; // nothing is said until somebody has scored
       els.current.raceKnot?.animate([{ scale: 1.6 }, { scale: 1 }], { duration: 380, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' }); was = d;
     };
     return Object.assign(set, { chord, flash, shake, banner, pop, race, p: (kind: 's' | 'h', p: number, text: string) => set(kind + p, text) });
@@ -97,12 +97,13 @@ function Stage({ n, stage, mode, team, best, duel, onEnd, load }: GameProps & { 
       <div className={n === 1 ? 'hud chord' : 'hud chord duo'} data-state="off" ref={(e) => void (els.current.chord = e)}>
         <small>Play</small><b ref={(e) => void (els.current.chordName = e)} /><span ref={(e) => void (els.current.chordNote = e)} /><i ref={(e) => void (els.current.chordBar = e)} />
       </div>
-      {duel && <div className="race" ref={(e) => void (els.current.race = e)}><b ref={(e) => void (els.current.raceKnot = e)} /><span ref={(e) => void (els.current.raceGap = e)}>Level</span></div>}
+      {duel && <div className="race" ref={(e) => void (els.current.race = e)}><em>🏃</em><em>🎹</em><b ref={(e) => void (els.current.raceKnot = e)} /><span ref={(e) => void (els.current.raceGap = e)} /></div>}
+      {duel && duel.names.map((name, p) => <div key={p} className={`side ${p ? 'p2' : 'p1'}`}><small>{name}</small>{el(`s${p}`, 'score')}<i>👑</i></div>)}
       {el('flash', 'flash')}{el('clock', 'clock')}{el('big', 'big')}{el('banner', 'banner')}
       <div className="pops" ref={(e) => void (els.current.pops = e)}>{Array.from({ length: 14 }, (_, k) => <span key={k} />)}</div>
       {/* A team has one score, in the middle; each player keeps their own hint. */}
-      {el('s0', team ? 'score team' : n === 1 && !duel ? 'score solo' : 'score p1')}{el('h0', n === 1 && !duel ? 'hint solo' : 'hint p1')}
-      {(duel || (n === 2 && !team)) && el('s1', 'score p2')}{(n === 2 || duel) && el('h1', 'hint p2')}
+      {!duel && el('s0', team ? 'score team' : n === 1 ? 'score solo' : 'score p1')}{el('h0', n === 1 && !duel ? 'hint solo' : 'hint p1')}
+      {!duel && n === 2 && !team && el('s1', 'score p2')}{(n === 2 || duel) && el('h1', 'hint p2')}
     </div>
   );
 }
