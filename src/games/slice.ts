@@ -8,7 +8,7 @@
 // sync) or rivals. Either way each player is quietly helped when fruit keeps getting past them: never shown, never said.
 import { Quat, Vec3, type Entity } from 'playcanvas';
 import { hardness } from '../meta.ts';
-import { sim } from '../pose.ts';
+import { probe } from '../pose.ts';
 import { backdrop, clippable, fitted, flat, node, setClip, shapes, show, tint } from '../engine.ts';
 import { faceOf, fleshLook, juice as makeJuice, type Inside } from '../juice.ts';
 import { H, PLAYER_COLORS, bestLine, bursts as makeBursts, chordQuest, comboText, divider, hands as makeHands, hitSound, hitStop, music, round, say, scoreHud, segDist, sfx, swept, zoneHalf, zoneX, type Game, type StageHand } from '../kit.ts';
@@ -102,7 +102,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     inside: [0, 1, 2, 3].map(() => false), burst: -1,
   };
   const hands = makeHands(scene, n), bursts = makeBursts(scene.root), passed = bestLine(hud, best), chords = chordQuest({ hud, stage, cleanup }, length, 5);
-  if (sim) Object.assign(window, { __slice: { pieces } }); // test hook: a headless probe watches every piece, every frame
+  if (probe) Object.assign(window, { __slice: { pieces } }); // test hook: a headless probe watches every piece, every frame
   const total = () => (team ? g.scores[0] : Math.max(g.scores[0], g.scores[1]));
   const notes = () => Array.from({ length: n }, (_, p) => [g.bestSlash[p] >= 3 ? `Best slash: ${g.bestSlash[p]} fruit` : '', g.bestCombo[p] >= 5 ? `Longest combo ×${g.bestCombo[p]}` : '', g.crits[p] ? `${g.crits[p]} critical${g.crits[p] > 1 ? 's' : ''}` : '', chords.note()].filter(Boolean));
   const finish = () => { g.over = true; music.stop(); onEnd(team ? [g.scores[0], g.scores[0]] : g.scores.slice(0, n), notes()); };

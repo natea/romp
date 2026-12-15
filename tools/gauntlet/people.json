@@ -1,0 +1,15 @@
+{
+  "about": "Labels for the tracking lane's footage (tools/gauntlet/people.mjs). Frame numbers are frames of the trimmed clip at its own rate, labelled by eye from frame strips (3-frame steps, so each is good to about +-2 frames). squats: the frame the shoulders visibly start to drop. jumps: [take-off, landing]. The footage itself is kept local in .gauntlet/refs/people/ and never committed; `src` says where each clip came from.",
+  "clips": {
+    "squats": {
+      "src": "https://www.youtube.com/watch?v=FrhvZ5pXtr4 735-775s",
+      "fps": 25, "frames": 1000, "people": 1,
+      "moves": [{
+        "squats": [12, 51, 87, 120, 150, 180, 213, 252, 288, 318, 351, 390, 426, 462, 492, 528, 567, 606, 642, 678, 714, 750, 786, 822, 858, 885, 927, 966],
+        "jumps": [[138, 150], [309, 318], [483, 492], [666, 678], [846, 857]]
+      }]
+    },
+    "duo": { "src": "https://www.youtube.com/watch?v=IvmaekQfKiw 372-412s", "fps": 23.976, "frames": 960, "people": 2, "moves": [] },
+    "dim": { "src": "https://www.youtube.com/watch?v=kqmQZZnSJwQ 5-40s", "fps": 30, "frames": 1050, "people": 4, "moves": [] }
+  }
+}

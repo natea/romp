@@ -3,7 +3,7 @@
 // Chord Duel: the second runner is driven by the MIDI piano, one chord for each move (the rules are in duel.ts).
 // Two runners side by side share one obstacle sequence, so together-play is a fair race. Lean + vertical only: compact.
 import type { Entity } from 'playcanvas';
-import { isAir, isLow, players, sim, tuning } from '../pose.ts';
+import { isAir, isLow, players, probe, tuning } from '../pose.ts';
 import { hardness } from '../meta.ts';
 import { ACTIONS, DUEL_ROUND, KEYS, LANE_OF, SIZES, course, cueOf, earOf, gapOf, points, puppet, speedOf, type Action, type Row } from '../duel.ts';
 import { APART, LEAD, highway, type Coming } from '../highway.ts';
@@ -50,7 +50,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
   const cue = (action: Action, row: Pick<Row, 'key' | 'size'> = way.upcoming()[0] ?? d) => cueOf(skill, row.key, row.size, action);
   const stepName = () => (skill === 1 ? `${SIZES[d.size].toLowerCase()} in ${KEYS[d.key].home}` : `the key of ${KEYS[d.key].home}`);
   if (duel) cleanup(onNotes(() => ear.keys(ACTIONS.map((a) => cue(a).want), midi.held, performance.now())));
-  if (sim) Object.assign(window, { __run: { things, way, d, g, ghost, hands, runners, cue: () => cueNow } }); // test hook, as in slice.ts; `cue`: what the musician should play now, and in how many seconds
+  if (probe) Object.assign(window, { __run: { things, way, d, g, ghost, hands, runners, cue: () => cueNow } }); // test hook, as in slice.ts; `cue`: what the musician should play now, and in how many seconds
   const duelTick = (t: number) => {
     d.time = t;
     // Whatever is played is done, there and then, whether or not it is what the track asks for.

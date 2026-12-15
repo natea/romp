@@ -79,8 +79,13 @@ const mkPlayer = (): Player => ({
 });
 export const players: [Player, Player] = [mkPlayer(), mkPlayer()];
 export const perf = { fps: 0, delegate: '' };
-queueMicrotask(() => Object.assign(globalThis, { __romp: { perf, track, tuning, players, grip } })); // a handle for DevTools over adb — read-only by convention
+queueMicrotask(() => Object.assign(globalThis, { __romp: { perf, track, tuning, players, grip, listen } })); // a handle for DevTools over adb — read-only by convention
 export const sim = new URLSearchParams(globalThis.location?.search ?? '').has('sim');
+// ?probe: the measuring rig (tools/gauntlet/people.mjs) is watching. Games then expose their test hooks, and every
+// tracker reading is handed to `listen` the moment it lands, with the number the footage stamped on its frame (see
+// pose.worker.ts stampOf). Costs nothing when nobody listens.
+export const probe = sim || new URLSearchParams(globalThis.location?.search ?? '').has('probe');
+export const listen = { reading: null as null | ((t: number, seat: number, frame: number) => void) };
 
 let nPlayers = 1;
 export const playerCount = () => nPlayers;
@@ -278,7 +283,7 @@ export function wantCutout(on: boolean) {
 }
 
 // camFps vs the pose fps tells you which side is the bottleneck; grab = copying the frame out, model = the tracker itself.
-export const track = { lag: 0, camera: '', camFps: 0, grabMs: 0, modelMs: 0, frames: '', partner: '', fps2: 0, model2: 0 }; // partner/fps2/model2: player two's own tracker // frames: 'direct' (streamed to the tracker) or 'copied'
+export const track = { boot: {} as Record<string, number>, lag: 0, camera: '', camFps: 0, grabMs: 0, modelMs: 0, frames: '', partner: '', fps2: 0, model2: 0 }; // partner/fps2/model2: player two's own tracker // frames: 'direct' (streamed to the tracker) or 'copied'
 
 // Fist-to-press. The pose model cannot see fingers, so while a menu wants it (`want`), the palm of the pointing hand
 // is cropped out of the frame and sent to a hand model after each pose result. Games never set `want`: zero cost in play.
@@ -328,11 +333,14 @@ let worker: Worker | undefined;
 async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStreamTrack) {
   if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return false;
   const w = new Worker(new URL('./pose.worker.ts', import.meta.url));
+  const bootShift = performance.now(); // worker clock → page clock, near enough for steps that take seconds
+  track.boot.worker = Math.round(bootShift);
+  w.addEventListener('message', (e) => e.data.type === 'boot' && (track.boot[e.data.step] = Math.round(e.data.ms + bootShift)));
   const ready = await new Promise<string | null>((resolve) => {
     const giveUp = setTimeout(() => resolve(null), 25000);
     w.onerror = () => resolve(null);
     w.onmessage = (e) => (e.data.type === 'ready' || e.data.type === 'failed') && (clearTimeout(giveUp), resolve(e.data.type === 'ready' ? e.data.delegate : null));
-    w.postMessage({ type: 'init', origin: location.origin, timeOrigin: performance.timeOrigin, model, n: nPlayers });
+    w.postMessage({ type: 'init', origin: location.origin, timeOrigin: performance.timeOrigin, model, n: nPlayers, probe });
   });
   if (!ready) return w.terminate(), false;
   worker = w;
@@ -364,6 +372,7 @@ async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStr
     const now = performance.now(), t = m.ts === undefined ? m.t : clock.time(m.ts, m.arrived);
     aspect = m.aspect ?? video.videoWidth / video.videoHeight;
     apply(m.landmarks, aspect, t, m.seat ?? -1);
+    listen.reading?.(t, m.seat ?? -1, m.stamp ?? -1);
     if (m.seat === 0 && strangers[0] > 20) { strangers[0] = 0; w.postMessage({ type: 'relook' }); }
     perf.fps += (1000 / (now - last) - perf.fps) * 0.1;
     track.lag += (now - t - track.lag) * 0.1;
@@ -434,12 +443,14 @@ function pairUp(on: boolean) {
     }
     if (m.type !== 'pose') return;
     const now = performance.now();
-    apply(m.landmarks, m.aspect, clock.time(m.ts, m.arrived), 1);
+    const t = clock.time(m.ts, m.arrived);
+    apply(m.landmarks, m.aspect, t, 1);
+    listen.reading?.(t, 1, m.stamp ?? -1);
     if (strangers[1] > 20) { strangers[1] = 0; w.postMessage({ type: 'relook' }); }
     track.fps2 += (1000 / (now - last) - track.fps2) * 0.1; track.model2 += (m.ms - track.model2) * 0.1;
     last = now;
   };
-  w.postMessage({ type: 'init', origin: location.origin, timeOrigin: performance.timeOrigin, model: '/models/pose_landmarker_lite.task', n: 1, cpu: true });
+  w.postMessage({ type: 'init', origin: location.origin, timeOrigin: performance.timeOrigin, model: '/models/pose_landmarker_lite.task', n: 1, cpu: true, probe });
 }
 
 // A square around the pointing hand's palm (1.8 shoulder-widths across: the whole hand with margin, whatever the
