@@ -69,23 +69,33 @@ export function faceOf(obj: Entity, r: number) {
 }
 
 // ---- sprites: many small flat things in one draw, each with a place, a size, a turn, a stretch and a colour ------------
-// One shader for all three (`mode` picks the look), so the round compiles it once.
+// One shader for all four (`mode` picks the look), so the round compiles it once.
 const SPRITE = [
   `float l = length(vAt); vec3 c = vColor.rgb * (1.1 - 0.45 * smoothstep(0.45, 1.0, l)) + vec3(1.0) * smoothstep(0.38, 0.05, length(vAt - vec2(-0.32, 0.36))) * 0.85; gl_FragColor = vec4(gammaCorrectOutput(c), vColor.a * smoothstep(1.0, 0.86, l));`, // a bead
-  `float l = length(vAt * vec2(1.0, 1.2)); vec3 c = vColor.rgb * mix(1.12, 0.72, smoothstep(0.2, 0.9, l)); gl_FragColor = vec4(gammaCorrectOutput(c), vColor.a);`, // a splash
+  // a splash soaking into the wood: see-through in the middle, a darker tide-line where it pools at the edge, mottled,
+  // and wet (a sheen) while it is fresh
+  `float l = length(vAt * vec2(1.0, 1.2)), n = noise(vAt * 4.0 + vSeed * 31.0) * 0.6 + noise(vAt * 11.0 + vSeed * 17.0) * 0.4, rim = smoothstep(0.3, 0.8, l + n * 0.25);
+   vec3 c = vColor.rgb * mix(1.05, 0.55, rim) * (0.85 + 0.3 * n); float a = vColor.a * mix(0.5, 0.92, rim) * (0.8 + 0.4 * n);
+   float sheen = smoothstep(0.16, 0.0, length(vAt - vec2(-0.18, 0.2) + 0.08 * vec2(n))) + 0.6 * smoothstep(0.07, 0.0, length(vAt - vec2(0.22, -0.05) - 0.1 * n));
+   c += vec3(1.0) * sheen * 0.55 * smoothstep(0.5, 0.9, vColor.a); gl_FragColor = vec4(gammaCorrectOutput(c), min(1.0, a + sheen * 0.3 * vColor.a));`,
   `float across = 1.0 - abs(vAt.y * 2.0), along = 1.0 - abs(vAt.x * 2.0); float core = smoothstep(0.0, 0.7, across) * smoothstep(0.0, 0.5, along); gl_FragColor = vec4(gammaCorrectOutput(mix(vColor.rgb, vec3(1.0), core)), core * vColor.a);`, // the line of the cut
+  // a run of juice down the wall: a thin trickle that swells into a bead at its foot (the quad's top is where it starts)
+  `float y = 0.5 - vAt.y, w = 0.16 + 0.14 * y, body = smoothstep(w, w * 0.6, abs(vAt.x)) * step(vAt.y, 0.5), bead = smoothstep(0.5, 0.36, length(vec2(vAt.x, (vAt.y + 0.36) * 2.6)));
+   float a = max(body, bead) * vColor.a * 0.8; vec3 c = vColor.rgb * (0.7 + 0.35 * smoothstep(0.3, 0.0, abs(vAt.x + 0.08))); gl_FragColor = vec4(gammaCorrectOutput(c), a);`,
 ];
 function sprites(parent: GraphNode, mesh: Mesh, count: number, mode: number, additive: boolean) {
   const m = new ShaderMaterial({
     uniqueName: 'slice-sprite',
     attributes: { vertex_position: SEMANTIC_POSITION, aPlace: SEMANTIC_ATTR12, aColor: SEMANTIC_ATTR13, aTurn: SEMANTIC_ATTR14 },
     vertexGLSL: `attribute vec3 vertex_position; attribute vec4 aPlace; attribute vec4 aColor; attribute vec4 aTurn;
-      uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec4 vColor; varying vec2 vAt;
-      void main(void) { vColor = aColor; vAt = vertex_position.xy; vec2 p = vertex_position.xy * aTurn.zw * aPlace.w; p = vec2(p.x * aTurn.x - p.y * aTurn.y, p.x * aTurn.y + p.y * aTurn.x);
+      uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec4 vColor; varying vec2 vAt; varying float vSeed;
+      void main(void) { vColor = aColor; vSeed = fract(aPlace.z * 7.13); vAt = vertex_position.xy; vec2 p = vertex_position.xy * aTurn.zw * aPlace.w; p = vec2(p.x * aTurn.x - p.y * aTurn.y, p.x * aTurn.y + p.y * aTurn.x);
         gl_Position = matrix_viewProjection * matrix_model * vec4(vec3(p, 0.0) + aPlace.xyz, 1.0); }`,
     fragmentGLSL: `#include "gammaPS"
-      varying vec4 vColor; varying vec2 vAt; uniform float uMode;
-      void main(void) { if (uMode < 0.5) { ${SPRITE[0]} } else if (uMode < 1.5) { ${SPRITE[1]} } else { ${SPRITE[2]} } }`,
+      varying vec4 vColor; varying vec2 vAt; varying float vSeed; uniform float uMode;
+      float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 q) { vec2 i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+      void main(void) { if (uMode < 0.5) { ${SPRITE[0]} } else if (uMode < 1.5) { ${SPRITE[1]} } else if (uMode < 2.5) { ${SPRITE[2]} } else { ${SPRITE[3]} } }`,
   });
   m.setParameter('uMode', mode); m.blendType = additive ? BLEND_ADDITIVEALPHA : BLEND_NORMAL; m.depthWrite = false; m.cull = CULLFACE_NONE; m.update();
   own(m);
@@ -125,14 +135,16 @@ const splash = () => {
 
 // Juice colours are the flesh at its most vivid; the wall is warm and dark, so they are never pale.
 export function juice(parent: GraphNode) {
-  const BEADS = 220, SPLATS = 36, LINES = 6;
+  const BEADS = 220, SPLATS = 36, LINES = 6, RUNS = 48;
   const beads = sprites(parent, disc(16), BEADS, 0, false);
   const splats = sprites(parent, splash(), SPLATS, 1, false);
-  const lines = sprites(parent, meshOf([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], [0, 1, 2, 0, 2, 3]), LINES, 2, true);
+  const square = meshOf([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], [0, 1, 2, 0, 2, 3]);
+  const runs = sprites(parent, square, RUNS, 3, false), lines = sprites(parent, square, LINES, 2, true);
   const bead = Array.from({ length: BEADS }, () => ({ life: 0, max: 1, x: 0, y: 0, vx: 0, vy: 0, size: 0, rgb: [1, 1, 1] }));
-  const splat = Array.from({ length: SPLATS }, () => ({ life: 0, x: 0, y: 0, size: 0, angle: 0, stretch: 1, rgb: [1, 1, 1] }));
+  const splat = Array.from({ length: SPLATS }, () => ({ life: 0, x: 0, y: 0, size: 0, angle: 0, stretch: 1, seed: 0, rgb: [1, 1, 1] }));
+  const run = Array.from({ length: RUNS }, () => ({ life: 0, x: 0, y: 0, len: 0, width: 0, rgb: [1, 1, 1] }));
   const line = Array.from({ length: LINES }, () => ({ life: 0, x: 0, y: 0, angle: 0, len: 0 }));
-  let nb = 0, ns = 0, nl = 0;
+  let nb = 0, ns = 0, nl = 0, nr = 0;
   // A cut at (x, y) by a swing heading (ax, ay); `big` for a hard cut.
   const cut = (x: number, y: number, ax: number, ay: number, hex: string, big: boolean, r: number) => {
     const rgb = linear(hex), heading = Math.atan2(ay, ax);
@@ -144,7 +156,8 @@ export function juice(parent: GraphNode) {
     const n = big ? 3 : 2; // the main splash just past the fruit, then smaller ones further along the swing
     for (let k = 0; k < n; k++) {
       const s = splat[(ns = (ns + 1) % SPLATS)], far = k ? r * (0.9 + k * 0.6 + Math.random() * 0.4) : r * 0.25;
-      Object.assign(s, { life: 1, x: x + Math.cos(heading) * far + (Math.random() - 0.5) * 0.3, y: y + Math.sin(heading) * far + (Math.random() - 0.5) * 0.3, size: k ? r * (0.35 + Math.random() * 0.2) : r * (big ? 1.25 : 1.05), angle: heading + (k ? Math.random() * 6.28 : (Math.random() - 0.5) * 0.4), stretch: k ? 1 : 1.25, rgb });
+      Object.assign(s, { life: 1, x: x + Math.cos(heading) * far + (Math.random() - 0.5) * 0.3, y: y + Math.sin(heading) * far + (Math.random() - 0.5) * 0.3, size: k ? r * (0.35 + Math.random() * 0.2) : r * (big ? 1.25 : 1.05), angle: heading + (k ? Math.random() * 6.28 : (Math.random() - 0.5) * 0.4), stretch: k ? 1 : 1.25, seed: Math.random(), rgb });
+      for (let j = 0; j < (k ? 1 : 2); j++) Object.assign(run[(nr = (nr + 1) % RUNS)], { life: 1, x: s.x + (Math.random() - 0.5) * s.size * 0.9, y: s.y - Math.random() * s.size * 0.25, len: s.size * (0.5 + Math.random() * 0.9), width: 0.11 + Math.random() * 0.07, rgb });
     }
   };
   const update = (dt: number) => {
@@ -158,7 +171,13 @@ export function juice(parent: GraphNode) {
       if (s.life <= 0) return splats.hide(i);
       s.life -= dt / 2.2;
       const k = Math.max(0, s.life), grow = 0.35 + ((1 - k) * 2.2) / 0.1; // in at once (a slap), then soaking away
-      splats.set(i, s.x, s.y - (1 - k) * 0.18, -19, s.size * Math.min(1, grow), s.angle, s.stretch, 1, s.rgb, 0.78 * Math.min(1, k * 2.4));
+      splats.set(i, s.x, s.y - (1 - k) * 0.12, -19 + s.seed * 0.4, s.size * Math.min(1, grow), s.angle, s.stretch, 1, s.rgb, 0.9 * Math.min(1, k * 2.4));
+    });
+    run.forEach((r, i) => { // runs down the wall, slowing as it goes, and dries with its splash
+      if (r.life <= 0) return runs.hide(i);
+      r.life -= dt / 2.1;
+      const k = Math.max(0, r.life), long = r.len * (1 - (1 - Math.min(1, (1 - k) * 1.6)) ** 2);
+      runs.set(i, r.x, r.y - long / 2, -19.3, 1, 0, r.width, Math.max(0.01, long), r.rgb, 0.9 * Math.min(1, k * 2.4));
     });
     line.forEach((l, i) => {
       if (l.life <= 0) return lines.hide(i);
@@ -166,7 +185,7 @@ export function juice(parent: GraphNode) {
       const k = Math.max(0, l.life);
       lines.set(i, l.x, l.y, 1.2, 1, l.angle, l.len * (1.15 - 0.15 * k), 0.16 * k + 0.02, [1, 0.95, 0.85], k);
     });
-    beads.commit(); splats.commit(); lines.commit();
+    beads.commit(); splats.commit(); runs.commit(); lines.commit();
   };
   return { cut, update };
 }

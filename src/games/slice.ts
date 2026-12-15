@@ -22,7 +22,7 @@ const FRUIT: ({ url: string; size: number } & Inside)[] = [
   { url: 'watermelon', size: 2.6, flesh: '#ff2d55', rind: '#16602a', pith: '#e9f7c9', seed: '#1a0d0a', juice: '#ff1f4b', style: 3, rindW: 0.05, pithW: 0.07 },
   { url: 'pear', size: 2.2, flesh: '#fbf1bf', rind: '#9ac23c', pith: '#fbf1bf', seed: '#3b1d0c', juice: '#d9e85a', style: 1, rindW: 0.035, pithW: 0 },
   { url: 'lemon', size: 1.8, flesh: '#ffe23a', rind: '#ffcf00', pith: '#fffbe2', seed: '#fffbe2', juice: '#ffe600', style: 2, rindW: 0.04, pithW: 0.05 },
-  { url: 'coconut', size: 2, flesh: '#ffffff', rind: '#5c3418', pith: '#dfe9f2', seed: '#000000', juice: '#e8dcc4', style: 6, rindW: 0.07, pithW: 0 },
+  { url: 'coconut', size: 2, flesh: '#ffffff', rind: '#5c3418', pith: '#dfe9f2', seed: '#000000', juice: '#fff8ea', style: 6, rindW: 0.07, pithW: 0 },
   { url: 'pineapple', size: 2.8, flesh: '#ffd02a', rind: '#b77a12', pith: '#fff2a8', seed: '#000000', juice: '#ffc400', style: 4, rindW: 0.05, pithW: 0 },
   { url: 'strawberry', size: 1.7, flesh: '#ff3d5e', rind: '#d80f2e', pith: '#ffd0da', seed: '#ffe066', juice: '#ff1744', style: 5, rindW: 0.03, pithW: 0 },
 ];
