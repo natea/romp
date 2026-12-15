@@ -365,3 +365,12 @@ body:not(.live) .demo { background: linear-gradient(140deg, var(--a, #3da5ff), v
 
 /* The hand pointer: bigger, and it says where it is from across the room. */
 .cursor { width: 6.4rem; height: 6.4rem; margin: -3.2rem 0 0 -3.2rem; box-shadow: 0 0 0 0.3rem var(--ink-dark), 0 0 2rem #fff; }
+
+.presence.empty { display: none; }
+/* Each window is framed in its game's colour, so the three read apart from across the room. */
+.home button.card { border-color: var(--a); }
+.home button.card::before { --edge: var(--a); background: radial-gradient(circle at 100% 100%, transparent 2.05rem, var(--edge) 2.1rem) 0 0 / 2.05rem 2.05rem no-repeat, radial-gradient(circle at 0 100%, transparent 2.05rem, var(--edge) 2.1rem) 100% 0 / 2.05rem 2.05rem no-repeat,
+    radial-gradient(circle at 100% 0, transparent 2.05rem, var(--edge) 2.1rem) 0 100% / 2.05rem 2.05rem no-repeat, radial-gradient(circle at 0 0, transparent 2.05rem, var(--edge) 2.1rem) 100% 100% / 2.05rem 2.05rem no-repeat; }
+.home button.card::after { display: block; content: ''; position: absolute; inset: -0.75rem; border-radius: inherit; border: 0.25rem solid rgba(255, 255, 255, 0.85); transform: none; background: none; pointer-events: none; z-index: 1; }
+.home button.card:hover::before, .home button.card.hot::before { --edge: #ffd93d; filter: none; }
+.home button.card:hover::after, .home button.card.hot::after { transform: none; transition: none; }

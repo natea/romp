@@ -271,6 +271,7 @@ function Presence({ small }: { small: boolean }) {
           : mid < 0.2 ? 'Move right' : mid > 0.8 ? 'Move left' : '';
       });
       if (note.current && note.current.textContent !== say) note.current.textContent = say;
+      c.parentElement!.classList.toggle('empty', !say && !players.some((pl) => pl.present && pl.body.length)); // nothing to show: no empty box in the corner
     });
     return () => cancelAnimationFrame(raf);
   }, []);

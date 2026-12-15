@@ -30,7 +30,7 @@ const printed = (w: number, h: number, draw: (g: CanvasRenderingContext2D) => vo
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!);
   const t = new Texture(device, { width: w, height: h, format: PIXELFORMAT_RGBA8, mipmaps: true, minFilter: FILTER_LINEAR_MIPMAP_LINEAR, magFilter: FILTER_LINEAR, addressU: ADDRESS_REPEAT, addressV: ADDRESS_REPEAT, anisotropy: 8 });
   t.setSource(c);
-  const m = paint('#ffffff'); m.diffuseMap = t; m.specular = new Color(0, 0, 0); m.update();
+  const m = paint('#ffffff'); m.diffuseMap = t; m.specular = new Color(0, 0, 0); m.useFog = true; m.update();
   return m;
 };
 const sheet = (w: number, d: number, across: number, along: number) => { // a floor whose picture repeats, so it can scroll
@@ -154,7 +154,7 @@ async function build() {
   const main = place(), camera = eye(main, [0, 2, 8], [0, 1.5, 0], 38, 0), back = wash(camera, '#1683f5', '#a8ecff', '#fff3b8', [0.62, 0.62], 0.22);
   const passMain = route(main, 84), clouds = [[-16, 15, -40, 2.1], [9, 19, -46, 2.8], [30, 13, -44, 2.2], [-38, 21, -50, 3], [50, 22, -52, 3], [-6, 29, -48, 2.4], [22, 32, -50, 2.6]].map(([x, y, z, k]) => ({ e: cloud(main, x, y, z, k), x, y, z }));
   const band = await Promise.all(CAST.map((hex) => actor(main, hex))), titleBarrels = [0, 1].map(() => copy(main, barrel)), titleCoins = Array.from({ length: 8 }, () => copy(main, coin));
-  const AT = [[-3.2, 0.7], [-1.1, 0.1], [-2.2, -2.1]];
+  const AT = [[-2.5, 0.6], [-0.5, 0], [-1.5, -2.2]];
   // ---- the podium, on its own lawn ----
   const lawn = place(); put(lawn, grassMesh, grass, 0, 0, 0, false);
   for (let i = 0; i < 26; i++) { const a = Math.PI * (0.02 + (i / 25) * 0.96), r = 13 + (i % 4) * 3.2; copy(lawn, [oak, pine, tree, pine][i % 4], Math.cos(a) * r * 1.5, 0, -Math.sin(a) * r + 2, i * 77, 1 + (i % 3) * 0.15); }
@@ -181,7 +181,7 @@ async function build() {
       const lift = what === 'jump' ? Math.max(0, 1 - (z / 3.4) ** 2) : 0, low = what === 'duck' ? ease(clamp((3.6 - Math.abs(z)) / 1.1)) : 0;
       who.act(lift > 0 ? 'Jump' : low > 0.3 ? 'Sitting' : 'Running', 0.1, lift > 0 || low > 0.3 ? 1 : 1.05);
       who.root.setLocalPosition(x, lift * 1.75, 0); who.root.setLocalEulerAngles(0, (vx / Math.max(dt, 0.001)) * 3, (-vx / Math.max(dt, 0.001)) * 3.4); who.root.setLocalScale(1 + low * 0.1, 1 - low * 0.12, 1);
-      coins.forEach((c, i) => { const cz = z + 5.5 + i * 1.5; c.enabled = (kind === 'run' || kind === 'lean') && cz > 0.3; c.setLocalPosition(what === 'lean' ? open * 1.85 : 0, 1.1, cz); c.setLocalEulerAngles(0, t * 260 + i * 25, 0); });
+      coins.forEach((c, i) => { const cz = z + 5.5 + i * 1.5; c.enabled = (kind === 'run' || kind === 'lean') && cz > 0.3; c.setLocalPosition(what === 'lean' ? open * 1.85 : -1.85, 1.1, cz); c.setLocalEulerAngles(0, t * 260 + i * 25, 0); });
       if (was > 0 && lift === 0 && what === 'jump') bits.burst(x, 0.1, 0.3, '#fff3d0', 12, 3); was = lift;
       bits.update(dt);
     } };
@@ -219,6 +219,7 @@ async function build() {
   const ivory = paint('#fffdf6', 0.1, 0.7), ebony = paint('#2a2150', 0, 0.8), litKey = paint('#ffd93d', 0.7, 0.6), whiteKey = keep(() => shapes.box(1.42, 0.7, 5)), blackKey = keep(() => shapes.box(0.85, 0.6, 2.9));
   async function piano(name: string, cast: { hex: string; from: number; to: number }[], tones: [string, string, string], from: [number, number, number], to: [number, number, number], fov: number) {
     const root = place(), cam = eye(root, from, to, fov, 1), sky = wash(cam, ...tones, [0.5, 0.55], 0.65), bits = burstsOf(root);
+    put(root, keep(() => shapes.cylinder(11, 0.4, 64)), paint('#24145c', 0.15, 0.85), 0, -0.95, -1, false); put(root, keep(() => shapes.cylinder(11.3, 0.2, 64)), paint('#ff5cc8', 0.8), 0, -1.05, -1, false);
     const keys = Array.from({ length: 11 }, (_, i) => ({ e: put(root, whiteKey, ivory, (i - 5) * 1.5, -0.35, 0), down: 0 }));
     [0, 1, 3, 4, 5, 7, 8].forEach((i) => put(root, blackKey, ebony, (i - 4.5) * 1.5, 0.15, -1.15));
     const players = await Promise.all(cast.map(async (c) => ({ ...c, who: await actor(root, c.hex), key: c.from })));
@@ -227,7 +228,7 @@ async function build() {
       players.forEach((p, i) => {
         const beat = t / HOP + i * 0.5, b = Math.floor(beat), u = beat - b, range = p.to - p.from, spotAt = (k: number) => { const m = ((k * 2 + i) % (range * 2 + 1) + range * 2 + 1) % (range * 2 + 1); return p.from + (m > range ? range * 2 + 1 - m : m); };
         const a = spotAt(b), z = spotAt(b + 1), k = ease(clamp(u * 1.35)), hop = Math.sin(Math.PI * clamp(u * 1.35)) * 1.15, x = ((a + (z - a) * k) - 5) * 1.5;
-        p.who.act('Running', 0.1, 1.2); p.who.root.setLocalPosition(x, (hop > 0.02 ? hop : -0.14) + 0, 1.35); p.who.root.setLocalEulerAngles(0, (z - a) * 22, (a - z) * 5 * Math.sin(Math.PI * k));
+        p.who.act('Running', 0.1, 1.2); p.who.root.setLocalPosition(x, (hop > 0.02 ? hop : -0.14) + 0, 1.35); p.who.root.setLocalEulerAngles(0, (players.length > 1 ? (i ? -55 : 55) : 0) + (z - a) * 22, (a - z) * 5 * Math.sin(Math.PI * k));
         const at = u > 0.74 ? z : a; if (at !== p.key) { p.key = at; bits.burst(((at - 5) * 1.5), 0.3, 2, ['#ffd93d', '#ff5c9a', '#3de1ff', '#7dff7a'][at % 4], 9, 4.5); }
       });
       keys.forEach((k, i) => { const on = players.some((p) => p.key === i); k.down += ((on ? 1 : 0) - k.down) * Math.min(1, dt * 22); k.e.setLocalPosition((i - 5) * 1.5, -0.35 - k.down * 0.18, 0); k.e.render!.meshInstances[0].material = on ? litKey : ivory; });
@@ -235,8 +236,8 @@ async function build() {
     } };
   }
   await Promise.all([
-    track('run', 'run', [2.3, 2.5, 7.2], [-0.1, 1.35, 0], 36), track('lean', 'lean', [0, 4.2, 8.8], [0, 0.8, 0.8], 38), track('jump', 'jump', [5.2, 2.2, 6], [0, 1.5, 0.2], 40), track('duck', 'duck', [4.6, 1.7, 6], [0, 1.15, 0.2], 37),
-    piano('duel', [{ hex: CAST[0], from: 2, to: 4 }, { hex: CAST[1], from: 6, to: 8 }], ['#5b2bd9', '#c05bff', '#ff9be0'], [0, 3.8, 10.5], [0, 1, 0], 34),
+    track('run', 'run', [5.6, 2.3, 3.6], [0, 1.25, 0.4], 36), track('lean', 'lean', [0, 4.2, 8.8], [0, 0.8, 0.8], 38), track('jump', 'jump', [5.2, 2.2, 6], [0, 1.5, 0.2], 40), track('duck', 'duck', [4.6, 1.7, 6], [0, 1.15, 0.2], 37),
+    piano('duel', [{ hex: CAST[0], from: 3, to: 4 }, { hex: CAST[1], from: 6, to: 7 }], ['#3a1a9e', '#b04bff', '#ff9be0'], [0, 3.4, 10.5], [0, 1.15, 0], 42),
     piano('keys', [{ hex: CAST[1], from: 3, to: 7 }], ['#1f9e8f', '#7af0b8', '#f4ffd0'], [0, 3.2, 9], [0, 0.9, 0], 36),
   ]);
   const GREEN: [string, string, string] = ['#0fa37f', '#6ff0a0', '#eaffb0'], SUN: [string, string, string] = ['#ff8a1f', '#ffd04a', '#fff3b0'], RED: [string, string, string] = ['#5a1650', '#c22a56', '#ff7a5c'];
@@ -296,7 +297,7 @@ async function build() {
   return {
     show(host: HTMLElement) {
       mount(host); world.enabled = on = true;
-      app.scene.ambientLight = new Color(0.62, 0.66, 0.82); app.scene.fog.type = 'none'; app.autoRender = true;
+      app.scene.ambientLight = new Color(0.62, 0.66, 0.82); const f = app.scene.fog; f.type = 'linear'; f.color = new Color(0.72, 0.88, 1); f.start = 22; f.end = 80; app.autoRender = true;
     },
     hide() { if (!on) return; on = world.enabled = false; app.autoRender = false; unmount(); },
     set(next: Mood) { if (next.shot !== mood.shot || next.winner !== mood.winner) since = 0; mood = next; },
