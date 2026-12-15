@@ -15,7 +15,7 @@ import { app, own } from './engine.ts';
 const linear = (hex: string) => { const c = new Color().fromString(hex); return [c.r, c.g, c.b].map((s) => (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4)); };
 
 // What the inside of each fruit looks like. `style`: 1 pips (apple, pear) · 2 segments (citrus) · 3 seeds in a ring
-// (watermelon) · 4 a core (pineapple) · 5 a pale heart and pips at the edge (strawberry) · 6 milk (coconut).
+// (watermelon) · 4 a core (pineapple) · 5 a pale heart and pips at the edge (strawberry) · 6 rays and a ring of seeds (kiwi).
 export type Inside = { flesh: string; rind: string; pith: string; seed: string; juice: string; style: number; rindW: number; pithW: number };
 export function fleshLook(o: Inside) {
   const m = new ShaderMaterial({
@@ -27,6 +27,7 @@ export function fleshLook(o: Inside) {
       varying vec3 vW; uniform vec4 uClip; uniform vec3 uCenter; uniform vec3 uAxis; uniform float uR;
       uniform vec3 uFlesh; uniform vec3 uRind; uniform vec3 uPith; uniform vec3 uSeed; uniform vec2 uBands; uniform float uStyle;
       float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 q) { vec2 i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
       float seed(vec2 uv, vec2 at, vec2 dir, vec2 size) { vec2 q = uv - at; q = vec2(dot(q, dir), dot(q, vec2(-dir.y, dir.x))); q.y *= 1.0 + 0.9 * smoothstep(-size.x, size.x, q.x); return smoothstep(1.0, 0.8, length(q / size)); }
       void main(void) {
         float d = dot(vW, uClip.xyz) + uClip.w;
@@ -47,7 +48,10 @@ export function fleshLook(o: Inside) {
         if (uStyle == 4.0) {c = mix(c, uPith, smoothstep(0.24, 0.2, rr)); c *= 0.93 + 0.1 * smoothstep(0.3, 0.9, abs(fract(ang / 6.2832 * 16.0) - 0.5) * 2.0);}
         if (uStyle == 5.0) {c = mix(c, uPith, smoothstep(0.5, 0.32, length(uv * vec2(0.62, 1.0)))); c = mix(c, uFlesh * 1.15, smoothstep(0.2, 0.08, abs(rr - 0.62)) * 0.25);
         vec2 cell = floor(vec2(ang * 3.0, rr * 9.0)); c = mix(c, uSeed, step(0.55, hash(cell)) * smoothstep(0.8, 0.86, rr) * smoothstep(0.07, 0.03, length(fract(vec2(ang * 3.0, rr * 9.0)) - 0.5)));}
-        if (uStyle == 6.0) {c = mix(c, uPith, smoothstep(0.62, 0.5, rr) * 0.7);}
+        if (uStyle == 6.0) { c *= 0.88 + 0.22 * noise(vec2(ang * 22.0, rr * 3.0)); c = mix(c, uFlesh * 1.25 + 0.06, smoothstep(0.5, 0.3, rr) * 0.35); // kiwi: rays from a pale heart, a ring of black seeds
+          float cell = floor(ang * 5.25 + 0.5 * floor(rr * 18.0)); vec2 dir = vec2(cos((cell + 0.5) / 5.25), sin((cell + 0.5) / 5.25));
+          c = mix(c, uSeed, step(0.25, hash(vec2(cell, floor(rr * 18.0)))) * seed(uv, dir * (0.36 + 0.06 * hash(vec2(cell, 3.0))), dir, vec2(0.06, 0.028)));
+          c = mix(c, uPith, smoothstep(0.2, 0.15, length(uv * vec2(1.0, 1.3)))); }
         c += vec3(0.09) * step(0.96, hash(floor(uv * 34.0))); // wet: a few cells catch the light
         c = mix(c, uPith, smoothstep(uBands.x + uBands.y + 0.01, uBands.x + uBands.y - 0.01, edge) * step(0.001, uBands.y));
         c = mix(c, uRind, smoothstep(uBands.x + 0.01, uBands.x - 0.01, edge));
@@ -75,7 +79,7 @@ const SPRITE = [
   // a splash soaking into the wood: see-through in the middle, a darker tide-line where it pools at the edge, mottled,
   // and wet (a sheen) while it is fresh
   `float l = length(vAt * vec2(1.0, 1.2)), n = noise(vAt * 4.0 + vSeed * 31.0) * 0.6 + noise(vAt * 11.0 + vSeed * 17.0) * 0.4, rim = smoothstep(0.3, 0.8, l + n * 0.25);
-   vec3 c = vColor.rgb * mix(1.05, 0.55, rim) * (0.85 + 0.3 * n); float a = vColor.a * mix(0.5, 0.92, rim) * (0.8 + 0.4 * n);
+   vec3 c = vColor.rgb * mix(1.05, 0.55, rim) * (0.85 + 0.3 * n); float a = vColor.a * mix(0.66, 0.95, rim) * (0.8 + 0.4 * n);
    float sheen = smoothstep(0.16, 0.0, length(vAt - vec2(-0.18, 0.2) + 0.08 * vec2(n))) + 0.6 * smoothstep(0.07, 0.0, length(vAt - vec2(0.22, -0.05) - 0.1 * n));
    c += vec3(1.0) * sheen * 0.55 * smoothstep(0.5, 0.9, vColor.a); gl_FragColor = vec4(gammaCorrectOutput(c), min(1.0, a + sheen * 0.3 * vColor.a));`,
   `float across = 1.0 - abs(vAt.y * 2.0), along = 1.0 - abs(vAt.x * 2.0); float core = smoothstep(0.0, 0.7, across) * smoothstep(0.0, 0.5, along); gl_FragColor = vec4(gammaCorrectOutput(mix(vColor.rgb, vec3(1.0), core)), core * vColor.a);`, // the line of the cut

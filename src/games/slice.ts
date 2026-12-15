@@ -9,7 +9,8 @@
 import { Quat, Vec3, type Entity } from 'playcanvas';
 import { hardness } from '../meta.ts';
 import { probe } from '../pose.ts';
-import { backdrop, clippable, fitted, flat, node, setClip, shapes, show, tint } from '../engine.ts';
+import { backdrop, fitted, flat, node, setClip, shapes, show, tint } from '../engine.ts';
+import { cuttable, makeFruit } from '../fruit.ts';
 import { faceOf, fleshLook, juice as makeJuice, type Inside } from '../juice.ts';
 import { H, PLAYER_COLORS, bestLine, bursts as makeBursts, chordQuest, comboText, divider, hands as makeHands, hitSound, hitStop, music, round, say, scoreHud, segDist, sfx, swept, zoneHalf, zoneX, type Game, type StageHand } from '../kit.ts';
 
@@ -17,12 +18,12 @@ const R = 0.75, GRAVITY = -9, FRENZY = 10, FINALE = 4.5, DEG = 180 / Math.PI;
 const SLICE_SPEED = 5, CRIT_SPEED = 12.5; // stage units/s a hand must move to cut, and to cut hard — tune on device
 // Each fruit's inside: flesh, rind, pith and pips, and the colour of its juice (see src/juice.ts).
 const FRUIT: ({ url: string; size: number } & Inside)[] = [
-  { url: 'apple', size: 2, flesh: '#fff1c2', rind: '#c81e2c', pith: '#fff1c2', seed: '#3b1d0c', juice: '#f6e05e', style: 1, rindW: 0.035, pithW: 0 },
+  { url: 'apple', size: 2, flesh: '#fff1c2', rind: '#c81e2c', pith: '#fff1c2', seed: '#3b1d0c', juice: '#ffd21f', style: 1, rindW: 0.035, pithW: 0 },
   { url: 'orange', size: 2, flesh: '#ff9418', rind: '#f26b00', pith: '#fff0d4', seed: '#fff0d4', juice: '#ff8a00', style: 2, rindW: 0.04, pithW: 0.05 },
   { url: 'watermelon', size: 2.6, flesh: '#ff2d55', rind: '#16602a', pith: '#e9f7c9', seed: '#1a0d0a', juice: '#ff1f4b', style: 3, rindW: 0.05, pithW: 0.07 },
   { url: 'pear', size: 2.2, flesh: '#fbf1bf', rind: '#9ac23c', pith: '#fbf1bf', seed: '#3b1d0c', juice: '#d9e85a', style: 1, rindW: 0.035, pithW: 0 },
   { url: 'lemon', size: 1.8, flesh: '#ffe23a', rind: '#ffcf00', pith: '#fffbe2', seed: '#fffbe2', juice: '#ffe600', style: 2, rindW: 0.04, pithW: 0.05 },
-  { url: 'coconut', size: 2, flesh: '#ffffff', rind: '#5c3418', pith: '#dfe9f2', seed: '#000000', juice: '#fff8ea', style: 6, rindW: 0.07, pithW: 0 },
+  { url: 'kiwi', size: 1.9, flesh: '#7cc832', rind: '#6b4a26', pith: '#f4f1c8', seed: '#140d06', juice: '#8fd43a', style: 6, rindW: 0.03, pithW: 0 },
   { url: 'pineapple', size: 2.8, flesh: '#ffd02a', rind: '#b77a12', pith: '#fff2a8', seed: '#000000', juice: '#ffc400', style: 4, rindW: 0.05, pithW: 0 },
   { url: 'strawberry', size: 1.7, flesh: '#ff3d5e', rind: '#d80f2e', pith: '#ffd0da', seed: '#ffe066', juice: '#ff1744', style: 5, rindW: 0.03, pithW: 0 },
 ];
@@ -67,7 +68,7 @@ const pick = <T,>(mix: [T, number][]) => { let r = Math.random() * mix.reduce((a
 export default async function slice({ n, stage, mode, team, best, onEnd, hud, scene, cleanup }: Game) {
   const hard = hardness(stage), rules = RULES[mode as keyof typeof RULES] ?? RULES[''], length = rules.length;
   const [fruit, bomb, star, banana] = await Promise.all([
-    Promise.all(FRUIT.map((f) => fitted(`/assets/food/${f.url}.glb`, R * f.size))), fitted('/assets/kit/bomb.glb', R * 2.1), fitted('/assets/kit/star.glb', R * 1.8), fitted('/assets/food/banana.glb', R * 2.4),
+    FRUIT.map((f) => makeFruit(f.url, R * f.size)), fitted('/assets/kit/bomb.glb', R * 2.1), fitted('/assets/kit/star.glb', R * 1.8), fitted('/assets/food/banana.glb', R * 2.4),
   ]);
   backdrop(scene, 'dojo');
   const juice = makeJuice(scene.root), insides = FRUIT.map((f) => fleshLook(f));
@@ -82,7 +83,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     // Each half is the whole model again, with its own material clipped by its own plane.
     const halves = kind !== 'fruit' ? [] : [0, 1].map(() => {
       const obj = add(fruit[type].clone() as Entity);
-      clippable(obj, insides[type]);
+      cuttable(obj, insides[type]);
       return { obj, face: faceOf(obj, R * FRUIT[type].size * 0.42), nx: 0, ny: 0, x: 0, y: 0, vx: 0, vy: 0 };
     });
     return { state: 'off', kind, flesh: FRUIT[type].juice, power: 'frenzy', zone: 0, wait: 0, x: 0, y: 0, vx: 0, vy: 0, spin: 0, age: 0, rx: 0, ry: 0, whole, halo, halves, along: new Vec3(), base: new Quat() };
