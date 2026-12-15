@@ -236,7 +236,8 @@ button:active { box-shadow: 0 0.1rem 0 var(--ink-dark); }
 button.primary { color: #fff; background: linear-gradient(180deg, #ff6aa8, #ff3d7f); border-color: var(--ink-dark); paint-order: stroke fill; -webkit-text-stroke: 0.25rem var(--ink-dark); text-shadow: 0 0.2rem 0 var(--ink-dark); }
 button.primary:hover, button.primary.hot { background: linear-gradient(180deg, #ff8cbd, #ff4f8c); }
 button.giant { font-size: 4rem; padding: 1.1rem 6rem; border-radius: 2.6rem; border-width: 0.4rem; box-shadow: 0 0.7rem 0 var(--ink-dark); }
-button.giant::before { border-color: #fff; inset: -0.5rem; }
+button.giant::before { border: none; inset: 0; box-shadow: 0 0 0 0 rgba(255, 217, 61, 0.9); animation: beckon 1.8s ease-out infinite; }
+@keyframes beckon { 0% { box-shadow: 0 0 0 0 rgba(255, 217, 61, 0.85); } 70% { box-shadow: 0 0 0 1.6rem rgba(255, 217, 61, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 217, 61, 0); } }
 button.big { font-size: 2.6rem; padding: 1.2rem 3.4rem; border-radius: 2rem; }
 button.back { font-size: 2rem; padding: 0.9rem 2rem; border-radius: 1.8rem; }
 .chip { font-size: 1.7rem; padding: 0.7rem 1.6rem; border-radius: 1.6rem; display: inline-flex; align-items: center; gap: 0.6rem; }

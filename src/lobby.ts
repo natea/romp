@@ -75,11 +75,14 @@ function wash(camera: Entity, top: string, low: string, ray: string, at: [number
 // ---- the cast ----------------------------------------------------------------------------------------------------------
 type Clip = 'Running' | 'Jump' | 'Sitting' | 'Dance' | 'Wave' | 'ThumbsUp' | 'Yes' | 'Idle' | 'Punch' | 'Standing';
 const ONCE: Clip[] = ['Jump', 'Sitting', 'Wave', 'ThumbsUp', 'Yes', 'Punch', 'Standing'];
-async function actor(parent: Entity, hex: string) {
-  const { entity, asset } = await instantiate('/assets/robot.glb'), root = new Entity(), k = 2.1 / (boundsOf(entity).halfExtents.y * 2);
+// The runners are the game's own two kids (the same models the Run game uses); the piano player is the robot.
+const KIDS = ['/assets/people/character-female-c.glb', '/assets/people/character-male-a.glb'];
+const KID: Record<Clip, string> = { Running: 'sprint', Jump: 'jump', Sitting: 'crouch', Dance: 'emote-yes', Wave: 'interact-right', ThumbsUp: 'emote-yes', Yes: 'emote-yes', Idle: 'idle', Punch: 'attack-melee-right', Standing: 'idle' };
+async function actor(parent: Entity, hex: string, kid?: number) {
+  const { entity, asset } = await instantiate(kid === undefined ? '/assets/robot.glb' : KIDS[kid % KIDS.length]), root = new Entity(), k = (kid === undefined ? 2.1 : 2.0) / (boundsOf(entity).halfExtents.y * 2);
   entity.setLocalScale(k, k, k);
   const coats = new Map<StandardMaterial, StandardMaterial>();
-  for (const r of entity.findComponents('render') as unknown as { meshInstances: MeshInstance[] }[]) for (const mi of r.meshInstances) {
+  if (kid === undefined) for (const r of entity.findComponents('render') as unknown as { meshInstances: MeshInstance[] }[]) for (const mi of r.meshInstances) {
     const was = mi.material as StandardMaterial;
     if (!coats.has(was)) { const m = was.clone() as StandardMaterial; m.useMetalness = false; m.specular = new Color(0.3, 0.3, 0.35); m.gloss = 0.6; if (was.name === 'Main') m.diffuse = new Color().fromString(hex); if (was.name === 'Grey') m.diffuse = new Color(0.93, 0.94, 1); m.update(); coats.set(was, m); }
     mi.material = coats.get(was)!;
@@ -89,7 +92,8 @@ async function actor(parent: Entity, hex: string) {
   const anim = entity.anim!, tracks = (asset.resource as ContainerResource & { animations: Asset[] }).animations.map((a) => a.resource as AnimTrack);
   const clips: Clip[] = ['Running', 'Dance', 'Idle', ...ONCE];
   anim.loadStateGraph({ layers: [{ name: 'base', states: [{ name: 'START' }, ...clips.map((name) => ({ name, speed: 1, loop: !ONCE.includes(name) }))], transitions: [{ from: 'START', to: 'Running', time: 0, priority: 0 }] }], parameters: {} });
-  for (const name of clips) anim.assignAnimation(name, tracks.find((t) => t.name === name)!);
+  for (const name of clips) anim.assignAnimation(name, tracks.find((t) => t.name === (kid === undefined ? name : KID[name]))!);
+  if (kid !== undefined) { const ring = put(root, keep(() => shapes.ring(0.5, 0.72, 40)), paint(hex, 0.4), 0, 0.05, 0, false); ring.setLocalEulerAngles(-90, 0, 0); }
   let now: Clip = 'Running';
   return { root, act(clip: Clip, blend = 0.15, speed = 1) { anim.speed = speed; if (clip !== now) { anim.baseLayer?.transition(clip, blend); now = clip; } } };
 }
@@ -153,21 +157,21 @@ async function build() {
   // ---- the big picture: three runners coming down the road ----
   const main = place(), camera = eye(main, [0, 2, 8], [0, 1.5, 0], 38, 0), back = wash(camera, '#1683f5', '#a8ecff', '#fff3b8', [0.62, 0.62], 0.22);
   const passMain = route(main, 84), clouds = [[-16, 15, -40, 2.1], [9, 19, -46, 2.8], [30, 13, -44, 2.2], [-38, 21, -50, 3], [50, 22, -52, 3], [-6, 29, -48, 2.4], [22, 32, -50, 2.6]].map(([x, y, z, k]) => ({ e: cloud(main, x, y, z, k), x, y, z }));
-  const band = await Promise.all(CAST.map((hex) => actor(main, hex))), titleBarrels = [0, 1].map(() => copy(main, barrel)), titleCoins = Array.from({ length: 8 }, () => copy(main, coin));
-  const AT = [[-2.3, 0.4], [-0.4, 0], [-1.4, -2.4]];
+  const band = await Promise.all(CAST.map((hex, i) => actor(main, hex, i < 2 ? i : undefined))), titleBarrels = [0, 1].map(() => copy(main, barrel)), titleCoins = Array.from({ length: 8 }, () => copy(main, coin));
+  const AT = [[-2.7, 0.4], [-0.2, 0.1], [-1.45, -2.8]];
   // ---- the podium, on its own lawn ----
   const lawn = place(); put(lawn, grassMesh, grass, 0, 0, 0, false);
   for (let i = 0; i < 26; i++) { const a = Math.PI * (0.02 + (i / 25) * 0.96), r = 13 + (i % 4) * 3.2; copy(lawn, [oak, pine, tree, pine][i % 4], Math.cos(a) * r * 1.5, 0, -Math.sin(a) * r + 2, i * 77, 1 + (i % 3) * 0.15); }
   for (let i = 0; i < 30; i++) copy(lawn, [flowerR, flowerY, flowerP, bush][i % 4], Math.sin(i * 12.9) * 11, 0, -1.5 - ((i * 37) % 60) / 10, i * 50, 1.1);
   for (const [x, y, z, k] of [[-18, 13, -38, 2], [13, 16, -42, 2.5], [32, 11, -40, 2]]) cloud(lawn, x, y, z, k);
   const drum = (hex: string, h: number, r: number) => { const g = new Entity(); lawn.addChild(g); put(g, keep(() => shapes.cylinder(r, h, 48)), paint('#ffffff', 0.05), 0, h / 2, 0); put(g, keep(() => shapes.cylinder(r * 1.07, h * 0.3, 48)), paint(hex, 0.12), 0, h * 0.5, 0); put(g, keep(() => shapes.cylinder(r * 1.04, 0.12, 48)), paint('#ffd23d', 0.2), 0, h, 0); return g; };
-  const steps = [drum(CAST[0], 1, 1.35), drum(CAST[1], 1, 1.35)], winners = await Promise.all([0, 1].map((i) => actor(lawn, CAST[i])));
+  const steps = [drum(CAST[0], 1, 1.35), drum(CAST[1], 1, 1.35)], winners = await Promise.all([0, 1].map((i) => actor(lawn, CAST[i], i)));
 
   // ---- the windows ----
   const views: Record<string, View> = {};
   const burstsOf = (root: Entity) => keep(() => makeBursts(root));
   async function track(name: string, kind: 'run' | 'lean' | 'jump' | 'duck', from: [number, number, number], to: [number, number, number], fov: number, hex = CAST[0]) {
-    const root = place(), cam = eye(root, from, to, fov, 1), sky = wash(cam, '#2b95ff', '#b8f1ff', '#fff6cf', [0.5, 0.45], 0.2), pass = route(root, 44, spot * 11), who = await actor(root, hex), bits = burstsOf(root);
+    const root = place(), cam = eye(root, from, to, fov, 1), sky = wash(cam, '#2b95ff', '#b8f1ff', '#fff6cf', [0.5, 0.45], 0.2), pass = route(root, 44, spot * 11), who = await actor(root, hex, CAST.indexOf(hex) === 1 ? 1 : 0), bits = burstsOf(root);
     const wall = [-1, 0, 1].map((l) => copy(root, barrel, l * 1.75, 0, 0)), stack = [-1, 0, 1].flatMap((l) => [0, 1].map((y) => ({ l, e: copy(root, crate, l * 1.85, y * 1.42, 0) }))), coins = Array.from({ length: 6 }, () => copy(root, coin));
     const beam = new Entity(); root.addChild(beam); put(beam, keep(() => shapes.box(6.2, 0.55, 0.55)), paint('#23d9ff', 0.55), 0, 1.95, 0); for (const s of [-1, 1]) put(beam, keep(() => shapes.box(0.4, 2.2, 0.4)), paint('#3d3a66'), s * 3, 1.1, 0);
     const PERIOD = 2.6; let x = 0, was = 0;
@@ -253,7 +257,8 @@ async function build() {
     title: { in: main, from: [1.2, 1.25, 10.5], to: [1.2, 1.85, 0], fov: 34 }, sky: { in: main, from: [0.4, 3.5, 9], to: [0.4, 9.5, -8], fov: 46 },
     podium: { in: lawn, from: [1.7, 2.1, 9.2], to: [1.7, 2.35, 0], fov: 34 }, swap: { in: lawn, from: [0, 2.2, 10.5], to: [0, 1.1, 0], fov: 34 },
   };
-  const cut = () => { const s = SHOTS[mood.shot]; if (camera.parent !== s.in) { s.in.addChild(camera); return true; } return false; };
+  let fresh = true; // the first frame after the menus appear starts on the shot, it does not fly in from wherever the camera was
+  const cut = () => { const s = SHOTS[mood.shot], was = fresh; fresh = false; if (camera.parent !== s.in) { s.in.addChild(camera); return true; } return was; };
   app.on('update', (dt: number) => {
     if (!on) return;
     dt = Math.min(dt, 0.05); t += dt; since += dt;
@@ -296,7 +301,7 @@ async function build() {
   for (const name in views) views[name].root.enabled = false;
   return {
     show(host: HTMLElement) {
-      mount(host); world.enabled = on = true;
+      mount(host); world.enabled = on = fresh = true;
       app.scene.ambientLight = new Color(0.62, 0.66, 0.82); const f = app.scene.fog; f.type = 'linear'; f.color = new Color(0.72, 0.88, 1); f.start = 22; f.end = 80; app.autoRender = true;
     },
     hide() { if (!on) return; on = world.enabled = false; app.autoRender = false; unmount(); },
