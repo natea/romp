@@ -60,6 +60,7 @@ class Paint {
 const painted = () => { const m = new StandardMaterial(); m.useMetalness = false; m.specular = color('#000000'); m.gloss = 0; m.useSkybox = false; m.diffuse = color('#ffffff'); m.diffuseVertexColor = true; (m as unknown as { vertexColorGamma: boolean }).vertexColorGamma = true; m.update(); return own(m); };
 
 // ---- the places --------------------------------------------------------------------------------------------------------
+const INK2 = [0.12, 0.1, 0.25] as [number, number, number];
 const WALLS = ['#f97316', '#facc15', '#38bdf8', '#f472b6', '#a3e635', '#fb7185', '#c084fc', '#fde68a', '#5eead4', '#fdba74'];
 const ROOFS = ['#dc2626', '#1d4ed8', '#7c3aed', '#0f766e', '#be123c', '#b45309'];
 const BUNTING = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ec4899', '#f97316'];
@@ -80,7 +81,12 @@ function houses(pt: Paint, side: number, from: number) {
       if (Math.random() < 0.6) pt.box(x + side * d * 0.2, h, cz + (Math.random() - 0.5) * w * 0.5, 0.6, 2.4, 0.6, hex('#9a3412'), 0.2, hex('#292524')); // a chimney
     } else pt.box(x, h, cz, d + 0.3, 0.35, w + 0.3, trim, 0); // a flat roof with a lip
     // Some houses are shops: a striped awning over the ground floor, out over the pavement.
-    if (Math.random() < 0.45) awning(pt, side * from, side, cz, w - 0.4, hex(pick(BUNTING)));
+    const kind = Math.random();
+    if (kind < 0.3) awning(pt, side * from, side, cz, w - 0.4, hex(pick(BUNTING)), 2 + Math.floor(Math.random() * 3));
+    else if (kind < 0.5) { const sign = hex(pick(['#1e3a8a', '#7f1d1d', '#14532d', '#581c87', '#0f172a'])); pt.box(side * from - side * 0.1, 2.45, cz, 0.2, 0.7, w * 0.75, sign, 0, sign); pt.box(side * from - side * 0.21, 2.68, cz, 0.02, 0.22, w * 0.55, hex(pick(['#fde047', '#ffffff', '#f9a8d4'])), 0); } // a shop sign board
+    // Some fronts have a band of trim between floors, some a balcony with railings.
+    if (floors > 1 && Math.random() < 0.5) for (let f = 1; f < floors; f++) pt.box(side * from - side * 0.05, f * 2.6 + 0.05, cz, 0.1, 0.22, w, trim, 0);
+    if (floors > 1 && Math.random() < 0.35) { const bx = side * from - side * 0.45, by = 2.6 + 0.35; pt.box(bx, by - 0.12, cz, 0.9, 0.12, w * 0.6, trim, 0); for (let r = 0; r <= 6; r++) pt.box(bx - side * 0.4, by, cz - w * 0.3 + r * (w * 0.6 / 6), 0.06, 0.75, 0.06, INK2, 0); pt.box(bx - side * 0.4, by + 0.75, cz, 0.08, 0.08, w * 0.6, INK2, 0); }
     // Windows on the side facing the road: glass, with a pale frame, lit warm in some.
     const cols = Math.max(1, Math.floor(w / 1.5));
     for (let f = 0; f < floors; f++) for (let k = 0; k < cols; k++) {
@@ -100,10 +106,10 @@ function window_(pt: Paint, face: number, side: number, y: number, z: number, w:
   q(x - side * 0.02, z - w / 2 - 0.2, z + w / 2 + 0.2, y - 0.22, y - 0.08, frame); // a sill
 }
 // A striped shop awning: a sloping sheet from the wall out over the pavement, in stripes of white and a colour.
-function awning(pt: Paint, face: number, side: number, z: number, w: number, col: RGB) {
-  const x0 = face, x1 = face - side * 1.3, y0 = 3.0, y1 = 2.35, n = Math.max(3, Math.round(w / 0.45)), white = hex('#fff7ed');
+function awning(pt: Paint, face: number, side: number, z: number, w: number, col: RGB, every = 2) {
+  const x0 = face, x1 = face - side * 1.3, y0 = 3.0, y1 = 2.35, n = Math.max(3, Math.round(w / (0.3 + Math.random() * 0.35))), white = hex('#fff7ed');
   for (let k = 0; k < n; k++) {
-    const za = z - w / 2 + (k / n) * w, zb = z - w / 2 + ((k + 1) / n) * w, c = k % 2 ? white : col, lo = mix(c, [0, 0, 0], 0.18);
+    const za = z - w / 2 + (k / n) * w, zb = z - w / 2 + ((k + 1) / n) * w, c = k % every ? white : col, lo = mix(c, [0, 0, 0], 0.18);
     if (side > 0) pt.quad([[x1, y1, za], [x1, y1, zb], [x0, y0, zb], [x0, y0, za]], [-0.45, 0.9, 0], [lo, lo, c, c]);
     else pt.quad([[x1, y1, zb], [x1, y1, za], [x0, y0, za], [x0, y0, zb]], [0.45, 0.9, 0], [lo, lo, c, c]);
     // the scalloped front edge
@@ -230,7 +236,7 @@ export async function makeWorld({ scene, root, n, stage, trackX, view, horizon =
     for (const wood of ['forest', 'autumn', 'blossom'] as Wood[]) {
       const f = node(root);
       for (const s of [-1, 1]) {
-        for (let j = 0; j < 3; j++) { const t = put(f, pick(trees), s * (edge + (j ? rnd(2.4, 4) + (j - 1) * 3.4 : rnd(1.5, 2.0))), 0, rnd(-SEG / 2, SEG / 2)); t.setLocalEulerAngles(0, rnd(0, 360), 0); const sc = rnd(0.9, 1.3); t.setLocalScale(sc, sc, sc); paintTree(t, pick(LEAVES[wood])); }
+        for (let j = 0; j < 3; j++) { const t = put(f, pick(trees), s * (edge + 2.9 + j * rnd(2.8, 3.6) + rnd(0, 0.6)), 0, rnd(-SEG / 2, SEG / 2)); t.setLocalEulerAngles(0, rnd(0, 360), 0); const sc = rnd(0.9, 1.3); t.setLocalScale(sc, sc, sc); paintTree(t, pick(LEAVES[wood])); }
         for (let j = 0; j < 5; j++) { const b2 = put(f, pick(bushes), s * (edge + rnd(0.3, 2.6)), 0, rnd(-SEG / 2, SEG / 2)); b2.setLocalEulerAngles(0, rnd(0, 360), 0); if (wood !== 'forest') paintTree(b2, pick(LEAVES[wood])); }
       }
       make(wood, f);
