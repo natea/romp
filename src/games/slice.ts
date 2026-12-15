@@ -11,7 +11,7 @@ import { hardness } from '../meta.ts';
 import { probe } from '../pose.ts';
 import { backdrop, fitted, flat, node, setClip, shapes, show, tint } from '../engine.ts';
 import { BOMB_TIP, cuttable, makeBomb, makeFruit } from '../fruit.ts';
-import { faceOf, fleshLook, juice as makeJuice, type Inside } from '../juice.ts';
+import { blades, faceOf, fleshLook, juice as makeJuice, type Inside } from '../juice.ts';
 import { H, PLAYER_COLORS, bestLine, bursts as makeBursts, chordQuest, comboText, divider, hands as makeHands, hitSound, hitStop, music, round, say, scoreHud, segDist, sfx, swept, zoneHalf, zoneX, type Game, type StageHand } from '../kit.ts';
 
 const R = 0.75, GRAVITY = -9, FRENZY = 10, FINALE = 4.5, DEG = 180 / Math.PI;
@@ -102,6 +102,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     chain: [0, 1, 2, 3].map(() => ({ n: 0, until: 0, x: 0, y: 0 })), // per hand: fruit cut in one continuous swing
     inside: [0, 1, 2, 3].map(() => false), burst: -1,
   };
+  const blade = blades(scene.root, Array.from({ length: n * 2 }, (_, i) => PLAYER_COLORS[i >> 1]));
   const hands = makeHands(scene, n), bursts = makeBursts(scene.root), passed = bestLine(hud, best), chords = chordQuest({ hud, stage, cleanup }, length, 5);
   if (probe) Object.assign(window, { __slice: { pieces } }); // test hook: a headless probe watches every piece, every frame
   const total = () => (team ? g.scores[0] : Math.max(g.scores[0], g.scores[1]));
@@ -165,6 +166,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     }
 
     const at = hands.update(real);
+    blade.update(real, at);
     // ---- the finale: hammer the melon ------------------------------------------------------------------------------
     if (ending && rules.finale) {
       const into = t - length;

@@ -9,8 +9,8 @@
 // The juice. Three things, each one draw call: beads of juice thrown along the swing (round, glossy, falling), a
 // splash on the wall that lands where the beads went and soaks away in a couple of seconds, and a white-hot line
 // across the fruit for the instant of the cut.
-import { BLEND_ADDITIVEALPHA, BLEND_NORMAL, BUFFER_DYNAMIC, CULLFACE_FRONT, CULLFACE_NONE, Color, Entity, Mesh, MeshInstance, SEMANTIC_ATTR12, SEMANTIC_ATTR13, SEMANTIC_ATTR14, SEMANTIC_POSITION, ShaderMaterial, TYPE_FLOAT32, VertexBuffer, VertexFormat, type GraphNode } from 'playcanvas';
-import { app, own } from './engine.ts';
+import { BLEND_ADDITIVEALPHA, BLEND_NORMAL, BUFFER_DYNAMIC, CULLFACE_FRONT, CULLFACE_NONE, Color, Entity, Mesh, MeshInstance, SEMANTIC_ATTR12, SEMANTIC_ATTR13, SEMANTIC_ATTR14, SEMANTIC_POSITION, SEMANTIC_TEXCOORD0, ShaderMaterial, TYPE_FLOAT32, VertexBuffer, VertexFormat, type GraphNode } from 'playcanvas';
+import { app, own, ribbon } from './engine.ts';
 
 const linear = (hex: string) => { const c = new Color().fromString(hex); return [c.r, c.g, c.b].map((s) => (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4)); };
 
@@ -159,7 +159,7 @@ export function juice(parent: GraphNode) {
   const smoke = Array.from({ length: SMOKES }, () => ({ life: 0, max: 1, x: 0, y: 0, vx: 0, vy: 0, size: 0, seed: 0 }));
   const halos: number[][] = [];
   let ng = 0, nk = 0, t = 0;
-  const RED = linear('#ff2414'), HOT = linear('#ffb347'), GREY = linear('#8f8883');
+  const RED = linear('#ff2414'), HOT = linear('#ffb347'), GREY = linear('#8f8883'), WHITE = [1, 0.95, 0.85];
   const fling = (x: number, y: number, z: number, vx: number, vy: number, size: number, grow: number, max: number, rgb: number[]) => Object.assign(glow[(ng = (ng + 1) % GLOWS)], { life: 1, max, x, y, z, vx, vy, size, grow, rgb });
   const puff = (x: number, y: number, vx: number, vy: number, size: number, max: number) => Object.assign(smoke[(nk = (nk + 1) % SMOKES)], { life: 1, max, x, y, vx, vy, size, seed: Math.random() });
   // Call every frame for each live bomb: its centre, its radius and the tip of its fuse.
@@ -179,6 +179,7 @@ export function juice(parent: GraphNode) {
   const cut = (x: number, y: number, ax: number, ay: number, hex: string, big: boolean, r: number) => {
     const rgb = linear(hex), heading = Math.atan2(ay, ax);
     Object.assign(line[(nl = (nl + 1) % LINES)], { life: 1, x, y, angle: heading, len: r * (big ? 4.2 : 3.4) });
+    fling(x, y, 1.25, 0, 0, r * (big ? 1.6 : 1.1), r * 1.5, 0.14, WHITE); // a flash where the blade went through
     for (let k = 0; k < (big ? 34 : 22); k++) { // thrown mostly along the swing, some sprayed out to the sides with the halves
       const b = bead[(nb = (nb + 1) % BEADS)], side = Math.random() < 0.3, a = heading + (side ? (Math.random() < 0.5 ? 1 : -1) * (1.2 + Math.random() * 0.6) : (Math.random() - 0.5) * 0.9), v = (big ? 7 : 5) * (0.35 + Math.random() * 0.9);
       Object.assign(b, { life: 1, max: 0.45 + Math.random() * 0.45, x: x + (Math.random() - 0.5) * r * 0.6, y: y + (Math.random() - 0.5) * r * 0.6, vx: Math.cos(a) * v, vy: Math.sin(a) * v + 1.5, size: (0.05 + Math.random() * 0.09) * (k < 6 ? 1.6 : 1), rgb });
@@ -238,4 +239,61 @@ export function juice(parent: GraphNode) {
     beads.commit(); splats.commit(); runs.commit(); lines.commit(); glows.commit(); marks.commit(); smokes.commit();
   };
   return { cut, update, bomb, blast };
+}
+
+// The blade: what a fast hand leaves behind. A bright, tapered slash along the last ~150 ms of the swing, white-hot
+// down its middle with a glow in the player's colour at its edges. It is as wide as the swing is fast and is gone
+// almost as soon as the hand stops, so a big swing looks like a sword stroke and a still hand is just its bead.
+const BLADE = 20, BLADE_TIME = 0.15;
+type Hand = { p: number; x: number; y: number; speed: number; on: boolean };
+export function blades(parent: GraphNode, colors: string[]) {
+  const looks = colors.map((hex) => {
+    const m = new ShaderMaterial({
+      uniqueName: 'slice-blade',
+      attributes: { vertex_position: SEMANTIC_POSITION, vertex_texCoord0: SEMANTIC_TEXCOORD0 },
+      vertexGLSL: `attribute vec3 vertex_position; attribute vec2 vertex_texCoord0; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec2 vAlong;
+        void main(void) { vAlong = vertex_texCoord0; gl_Position = matrix_viewProjection * matrix_model * vec4(vertex_position, 1.0); }`,
+      fragmentGLSL: `#include "gammaPS"
+        varying vec2 vAlong; uniform vec3 uGlow; uniform float uOn;
+        void main(void) {
+          float t = vAlong.x, edge = 1.0 - abs(vAlong.y * 2.0 - 1.0);
+          float core = smoothstep(0.3, 0.8, edge), glow = smoothstep(0.0, 0.3, edge);
+          vec3 c = mix(uGlow * 1.6 + 0.25, vec3(1.0), core * (1.0 - 0.6 * t));
+          gl_FragColor = vec4(gammaCorrectOutput(c), glow * (1.0 - t * t) * uOn); }`,
+    });
+    m.blendType = BLEND_ADDITIVEALPHA; m.depthWrite = false; m.cull = CULLFACE_NONE;
+    m.setParameter('uGlow', linear(hex)); m.setParameter('uOn', 0); m.update();
+    return own(m);
+  });
+  const all = looks.map((look) => ({ look, strip: ribbon(parent, BLADE, look), path: [] as { x: number; y: number; t: number }[], power: 0 }));
+  let now = 0;
+  const update = (dt: number, hands: Hand[]) => {
+    now += dt;
+    hands.forEach((h, i) => {
+      const b = all[i]; if (!b) return;
+      if (!h.on) { b.path.length = 0; b.power = 0; b.look.setParameter('uOn', 0); return; }
+      b.path.unshift({ x: h.x, y: h.y, t: now });
+      while (b.path.length > 2 && now - b.path[b.path.length - 1].t > BLADE_TIME * 1.5) b.path.pop();
+      // How bright and wide: rises at once with a fast hand, falls away over a tenth of a second when it slows.
+      const want = Math.min(1, Math.max(0, (h.speed - 3) / 7));
+      b.power = want > b.power ? want : Math.max(want, b.power - dt * 8);
+      b.look.setParameter('uOn', Math.min(1, b.power * 1.6));
+      const pos = b.strip.positions, W = 0.1 + 0.24 * b.power;
+      let j = 0;
+      for (let k = 0; k < BLADE; k++) { // resample the path at even steps back in time, head first
+        const age = (k / (BLADE - 1)) * BLADE_TIME * (0.4 + 0.6 * b.power), at = now - age;
+        while (j < b.path.length - 2 && b.path[j + 1].t > at) j++;
+        const p = b.path[j], q = b.path[Math.min(j + 1, b.path.length - 1)], f = p.t === q.t ? 0 : Math.min(1, Math.max(0, (p.t - at) / (p.t - q.t)));
+        const x = p.x + (q.x - p.x) * f, y = p.y + (q.y - p.y) * f;
+        pos[k * 6] = x; pos[k * 6 + 1] = y;
+      }
+      for (let k = 0; k < BLADE; k++) { // then give it width across its own direction: a point at the hand, widest just behind, tapering to nothing
+        const a = Math.max(k - 1, 0) * 6, c = Math.min(k + 1, BLADE - 1) * 6, dx = pos[c] - pos[a], dy = pos[c + 1] - pos[a + 1], len = Math.hypot(dx, dy) || 1;
+        const t = k / (BLADE - 1), w = W * Math.min(1, 0.35 + t * 6) * (1 - t) ** 0.9, x = pos[k * 6], y = pos[k * 6 + 1], nx = (-dy / len) * w, ny = (dx / len) * w;
+        pos.set([x + nx, y + ny, 0.95, x - nx, y - ny, 0.95], k * 6);
+      }
+      b.strip.commit();
+    });
+  };
+  return { update };
 }
