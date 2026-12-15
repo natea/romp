@@ -11,7 +11,7 @@ import { bursts } from './kit.ts';
 export const LEAD: Record<Action, number> = { left: 0.95, home: 0.95, right: 0.95, jump: 0.55, duck: 0.55 };
 export const APART = 0.42; // seconds between the two notes of a pair
 export const ASK: Record<Action, string> = { left: '#ffd83d', home: '#ffd83d', right: '#ffd83d', jump: '#ff5fa8', duck: '#4fd8ff' };
-const DONE = '#3dff8f', WRONG = '#ff5a4d', WIDE = 6.0, KEYS_Z = 2.0, KEYS_Y = 0.62, KEY_LONG = 2.15, TILT = 17, FOLD = 13; // FOLD: from this far away things are drawn larger than they are, to be read
+const DONE = '#3dff8f', WRONG = '#ff5a4d', WIDE = 6.0, KEYS_Z = 2.0, KEYS_Y = 0.62, KEY_LONG = 1.6, TILT = 11, FOLD = 13; // FOLD: from this far away things are drawn larger than they are, to be read
 const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'], BLACK = [1, 3, 6, 8, 10];
 const isBlack = (note: number) => BLACK.includes(note % 12);
 const rgb = (hex: string) => { const c = color(hex); return new Float32Array([c.r, c.g, c.b].map((v) => v ** 2.2)); };
@@ -107,9 +107,11 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
 
   // ---- the piano ----
   const board = node(root, undefined, undefined, [0, KEYS_Y, KEYS_Z]); board.setLocalEulerAngles(TILT, 0, 0);
-  node(board, block, ink.case, [0, -0.26, KEY_LONG / 2 + 0.02]).setLocalScale(WIDE + 0.36, 0.3, KEY_LONG + 0.3);
-  node(board, block, ink.case, [0, 0.0, -0.16]).setLocalScale(WIDE + 0.36, 0.46, 0.24);
-  node(board, block, ink.felt, [0, 0.235, -0.16]).setLocalScale(WIDE + 0.2, 0.04, 0.1);
+  const bed = o.skill === 0 ? 2 * 2.8 + 0.36 : WIDE + 0.36; // as wide as the keys it holds
+  node(board, block, ink.case, [0, -0.26, KEY_LONG / 2 + 0.02]).setLocalScale(bed, 0.3, KEY_LONG + 0.3);
+  node(board, block, ink.case, [0, 0.0, -0.16]).setLocalScale(bed, 0.56, 0.24);
+  node(board, block, ink.felt, [0, 0.285, -0.16]).setLocalScale(bed - 0.16, 0.04, 0.1);
+  for (const s of [-1, 1]) node(board, block, ink.case, [s * (bed / 2 - 0.09), 0.02, KEY_LONG / 2 - 0.05]).setLocalScale(0.18, 0.5, KEY_LONG + 0.25); // cheeks either side
   const letters = new Map<string, Texture>(), letterOf = (name: string, dark: boolean) => {
     const id = name + dark; if (!letters.has(id)) letters.set(id, print(128, 128, (c) => { c.fillStyle = dark ? '#1a0f3d' : '#e9e4ff'; write(c, name, 64, 64, 104, 118); }));
     return letters.get(id)!;
@@ -129,12 +131,12 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
     let at = 0; const spots = list.map((note) => { const black = isBlack(note), x = black ? at * w : (at++ + 0.5) * w; return { note, black, x, w: black ? w * (single ? 0.5 : 0.62) : w }; });
     const shift = single ? spots.find((s) => s.note === tonic)!.x : (count * w) / 2;
     pool.forEach((e) => show(e, false));
-    const edge = single ? 3.0 : WIDE / 2;
-    keys = spots.map((s) => ({ ...s, l: Math.max(-edge, s.x - shift - s.w / 2), r: Math.min(edge, s.x - shift + s.w / 2) })).filter((s) => s.r - s.l > 0.15).map((s, i) => {
+    const edge = (black: boolean) => (single ? (black ? 2.8 : 2.42) : WIDE / 2); // the keys in play whole, no slivers of the next white ones
+    keys = spots.map((s) => ({ ...s, l: Math.max(-edge(s.black), s.x - shift - s.w / 2), r: Math.min(edge(s.black), s.x - shift + s.w / 2) })).filter((s) => s.r - s.l > 0.15).map((s, i) => {
       const e = pool[i], body = e.children[0] as Entity, label = e.children[1] as Entity, x = (s.l + s.r) / 2, w = s.r - s.l, long = s.black ? KEY_LONG * 0.6 : KEY_LONG, size = Math.min(s.black ? 0.62 : 0.95, w * 0.9);
       show(e, true); e.setLocalPosition(x, s.black ? 0.14 : 0, 0); e.setLocalEulerAngles(0, 0, 0);
-      body.setLocalPosition(0, 0, long / 2); body.setLocalScale(w - 0.05, s.black ? 0.34 : 0.28, long);
-      label.setLocalPosition(0, s.black ? 0.18 : 0.15, long - size * 0.56); label.setLocalScale(size, size, 1); show(label, w > 0.2);
+      body.setLocalPosition(0, 0, long / 2); body.setLocalScale(w - (s.black ? 0.06 : 0.1), s.black ? 0.46 : 0.4, long); // thick keys with gaps between: a real key bed, not a picture of one
+      label.setLocalPosition(0, s.black ? 0.24 : 0.21, long - size * 0.56); label.setLocalScale(size, size, 1); show(label, w > 0.2);
       write3(label, letterOf(nameOf(s.note, key, size), !s.black));
       looks(body).material = s.black ? ink.black : ink.white;
       return { note: s.note, black: s.black, e, body, label, look: looks(body), x, w, down: 0, flash: 0 };
