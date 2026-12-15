@@ -457,12 +457,23 @@ export function trailLook(hex: string) {
 // no textures to download, nothing to stream, and because it is opaque and furthest away the GPU only shades the
 // pixels nothing else covered. Kept darker and calmer than anything you have to hit — it is a wall, not a target.
 const PLACES = {
-  // Slice: a dojo wall of warm planks, a pale sun disc painted on it, lantern light from the top corners.
-  dojo: `float board = floor(uv.x * 9.0), seam = smoothstep(0.0, 0.035, abs(fract(uv.x * 9.0) - 0.5) * 2.0 - 0.93);
-    float grain = noise(vec2(uv.x * 140.0 + board * 7.0, uv.y * 3.0 + board)) * 0.5 + noise(vec2(uv.x * 40.0, uv.y * 1.5 + board * 3.0)) * 0.5;
-    vec3 c = mix(vec3(0.20, 0.10, 0.06), vec3(0.34, 0.19, 0.10), hash(vec2(board, 1.0)) * 0.6 + grain * 0.4) * (1.0 - seam * 0.55);
-    float disc = smoothstep(0.30, 0.295, length(p - vec2(0.0, 0.02))); c = mix(c, c * 1.5 + vec3(0.10, 0.05, 0.03), disc * 0.55);
-    c += vec3(1.0, 0.55, 0.2) * (0.16 / (0.3 + 6.0 * dot(p - vec2(-0.8, 0.5), p - vec2(-0.8, 0.5))) + 0.16 / (0.3 + 6.0 * dot(p - vec2(0.8, 0.5), p - vec2(0.8, 0.5)))) * (0.9 + 0.1 * sin(t * 3.0));`,
+  // Slice: a dojo wall of dark, oiled planks (uneven widths, grain, knots), two cross-battens with their nails, and the
+  // scars of a thousand cuts. Lit warm from above, dark at the edges, so every fruit and every drop of juice stands out.
+  dojo: `float bx = uv.x * 6.0 + 0.35 * sin(uv.x * 9.0); float board = floor(bx), fx = fract(bx), tone = hash(vec2(board, 3.0));
+    vec2 gq = vec2(uv.x * 70.0 + board * 13.0 + 2.5 * noise(vec2(uv.x * 6.0, uv.y * 1.3 + board)), uv.y * 2.2 + board * 7.0);
+    float grain = noise(gq) * 0.6 + noise(gq * vec2(2.3, 1.7)) * 0.4, rings = smoothstep(0.45, 0.6, abs(fract(noise(vec2(uv.x * 22.0 + board * 3.0, uv.y * 0.9 + board)) * 7.0) - 0.5));
+    vec3 c = mix(vec3(0.045, 0.016, 0.005), vec3(0.20, 0.072, 0.020), clamp(0.2 + 0.4 * tone + 0.5 * grain, 0.0, 1.0)) * (0.8 + 0.2 * rings);
+    vec2 kp = vec2(fx - hash(vec2(board, 5.0)) * 0.6 - 0.2, (uv.y - hash(vec2(board, 9.0))) * 1.6); c *= 1.0 - 0.55 * smoothstep(0.09, 0.0, length(kp)) + 0.12 * smoothstep(0.16, 0.10, length(kp)) * smoothstep(0.08, 0.10, length(kp));
+    float gap = min(fx, 1.0 - fx); c *= mix(0.12, 1.0, smoothstep(0.0, 0.025, gap)); c += vec3(0.11, 0.06, 0.03) * smoothstep(0.045, 0.02, fx) * smoothstep(0.0, 0.015, fx);
+    for (int i = 0; i < 2; i++) { float y = i == 0 ? 0.86 : 0.13, dy = uv.y - y, beam = smoothstep(0.065, 0.06, abs(dy));
+      vec3 bc = mix(vec3(0.06, 0.022, 0.007), vec3(0.17, 0.065, 0.02), noise(vec2(uv.x * 3.0, uv.y * 60.0)) * 0.6 + 0.3) * (1.0 - 0.4 * smoothstep(0.02, 0.06, -dy)) + vec3(0.12, 0.06, 0.03) * smoothstep(0.05, 0.062, dy) * beam;
+      c = mix(c * (1.0 - 0.6 * smoothstep(0.1, 0.06, abs(dy + 0.012))), bc, beam);
+      vec2 np = vec2((fract(bx) - 0.5) * 0.48, dy * 1.0); c = mix(c, vec3(0.02, 0.015, 0.01), smoothstep(0.012, 0.008, length(np)) * beam); c += vec3(0.3, 0.22, 0.15) * smoothstep(0.012, 0.0, length(np - vec2(-0.003, 0.004))) * beam; }
+    for (int i = 0; i < 9; i++) { float k = float(i); vec2 at = vec2(hash(vec2(k, 1.0)) * 3.2 - 1.6, hash(vec2(k, 2.0)) * 1.6 - 0.8), dir = vec2(cos(hash(vec2(k, 4.0)) * 3.1416), sin(hash(vec2(k, 4.0)) * 3.1416));
+      float len = 0.1 + 0.22 * hash(vec2(k, 6.0)), along = dot(p - at, dir), off = dot(p - at, vec2(-dir.y, dir.x)), w = 0.006 * (1.0 - smoothstep(0.3, 1.0, abs(along) / len)), inside = step(abs(along), len);
+      c *= 1.0 - 0.75 * smoothstep(w, w * 0.2, abs(off)) * inside; c += vec3(0.10, 0.05, 0.025) * smoothstep(w * 2.6, w, abs(off - w * 1.6)) * smoothstep(w * 0.2, w, off - w * 0.5) * inside; }
+    c *= 0.62 + 0.75 * exp(-2.2 * dot(p - vec2(0.0, 0.55), p - vec2(0.0, 0.55)) * 0.35) * (0.97 + 0.03 * sin(t * 2.0));
+    c *= 1.0 - 0.55 * smoothstep(0.6, 1.0, abs(p.y)) - 0.35 * smoothstep(1.1, 1.78, abs(p.x));`,
 
 };
 export type Place = keyof typeof PLACES;

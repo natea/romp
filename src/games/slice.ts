@@ -97,7 +97,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
   const g = {
     spawnIn: [0.4, 0.7], scores: [0, 0], combo: [0, 0], bestCombo: [0, 0], crits: [0, 0], bestSlash: [0, 0], cut: [0, 0], lives: rules.lives * (team ? 2 : 1) - (team && rules.lives ? 1 : 0),
     assist: [0, 0], // 0..1, how much each player is quietly being helped
-    power: { frenzy: [0, 0], double: [0, 0], freeze: [0, 0] } as Record<Power, number[]>, powersLeft: 3, twist: '', lastCut: [-9, -9], over: false, finale: false,
+    power: { frenzy: [0, 0], double: [0, 0], freeze: [0, 0] } as Record<Power, number[]>, powersLeft: 3, twist: '', lastCut: [-9, -9], lastCrit: [-9, -9], over: false, finale: false,
     chain: [0, 1, 2, 3].map(() => ({ n: 0, until: 0, x: 0, y: 0 })), // per hand: fruit cut in one continuous swing
     inside: [0, 1, 2, 3].map(() => false), burst: -1,
   };
@@ -215,7 +215,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
       hitSound(pc.kind === 'star' ? 'powerUp' : crit ? 'impactPunch_heavy' : 'impactSoft_heavy', g.combo[p], crit ? 0.9 : 0.7);
       // (No hit-stop on ordinary cuts or criticals: a fast player lands several a second, and the game stuttered.
       // The clock only catches its breath for the rare things — a star, a power-up, a bomb, the melon going off.)
-      if (crit) { g.crits[p]++; hud.pop(pc.x, pc.y + 0.5, 'Critical!', '#fb923c'); }
+      if (crit) { g.crits[p]++; if (t - g.lastCrit[p] > 0.5) hud.pop(pc.x, pc.y + 0.6, 'Critical!', '#7dd3fc'); g.lastCrit[p] = t; } // one word per swing, not a pile of them
       if (pc.kind === 'star') hitStop(70);
       // One swing, several fruit: the chain stays open for a moment after each cut and pays when it closes.
       const chain = g.chain[i];

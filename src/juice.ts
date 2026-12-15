@@ -19,13 +19,13 @@ const linear = (hex: string) => { const c = new Color().fromString(hex); return 
 export type Inside = { flesh: string; rind: string; pith: string; seed: string; juice: string; style: number; rindW: number; pithW: number };
 export function fleshLook(o: Inside) {
   const m = new ShaderMaterial({
-    uniqueName: `slice-flesh-${o.style}`,
+    uniqueName: 'slice-flesh',
     attributes: { vertex_position: SEMANTIC_POSITION },
     vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec3 vW;
       void main(void) { vec4 w = matrix_model * vec4(vertex_position, 1.0); vW = w.xyz; gl_Position = matrix_viewProjection * w; }`,
     fragmentGLSL: `#include "gammaPS"
       varying vec3 vW; uniform vec4 uClip; uniform vec3 uCenter; uniform vec3 uAxis; uniform float uR;
-      uniform vec3 uFlesh; uniform vec3 uRind; uniform vec3 uPith; uniform vec3 uSeed; uniform vec2 uBands;
+      uniform vec3 uFlesh; uniform vec3 uRind; uniform vec3 uPith; uniform vec3 uSeed; uniform vec2 uBands; uniform float uStyle;
       float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
       float seed(vec2 uv, vec2 at, vec2 dir, vec2 size) { vec2 q = uv - at; q = vec2(dot(q, dir), dot(q, vec2(-dir.y, dir.x))); q.y *= 1.0 + 0.9 * smoothstep(-size.x, size.x, q.x); return smoothstep(1.0, 0.8, length(q / size)); }
       void main(void) {
@@ -37,17 +37,17 @@ export function fleshLook(o: Inside) {
         vec2 uv = vec2(dot(q, uAxis), dot(q, b)) / uR; float rr = length(uv), ang = atan(uv.y, uv.x);
         float edge = d * d / (2.0 * uR) / uR ; // how far in from the outline, in radii
         vec3 c = uFlesh * (1.12 - 0.28 * smoothstep(0.0, 1.05, rr));
-        ${o.style === 1 ? `c = mix(c, uFlesh * 0.9 + uSeed * 0.04, smoothstep(0.36, 0.33, rr) * 0.6); // the core
-        for (int k = 0; k < 5; k++) { float a = float(k) * 1.2566 + 0.3; vec2 dir = vec2(cos(a), sin(a)); c = mix(c, uSeed, seed(uv, dir * 0.19, dir, vec2(0.11, 0.055))); }` : ''}
-        ${o.style === 2 ? `float seg = abs(fract(ang / 6.2832 * 10.0) - 0.5) * 2.0; c *= 0.92 + 0.16 * smoothstep(0.2, 0.9, seg);
+        if (uStyle == 1.0) {c = mix(c, uFlesh * 0.9 + uSeed * 0.04, smoothstep(0.36, 0.33, rr) * 0.6); // the core
+        for (int k = 0; k < 5; k++) { float a = float(k) * 1.2566 + 0.3; vec2 dir = vec2(cos(a), sin(a)); c = mix(c, uSeed, seed(uv, dir * 0.19, dir, vec2(0.11, 0.055))); }}
+        if (uStyle == 2.0) {float seg = abs(fract(ang / 6.2832 * 10.0) - 0.5) * 2.0; c *= 0.92 + 0.16 * smoothstep(0.2, 0.9, seg);
         c = mix(c, uPith, smoothstep(0.92, 1.0, seg) * smoothstep(0.08, 0.2, rr)); c = mix(c, uPith, smoothstep(0.1, 0.07, rr));
-        c += uFlesh * 0.12 * smoothstep(0.6, 1.0, hash(floor(vec2(rr * 14.0, ang * 9.0)))); // the little juice sacs` : ''}
-        ${o.style === 3 ? `c = mix(c, uFlesh * 1.12, smoothstep(0.6, 0.2, rr) * 0.5);
-        for (int k = 0; k < 9; k++) { float a = float(k) * 0.6981 + 0.2 + 0.25 * sin(float(k) * 3.7); vec2 dir = vec2(cos(a), sin(a)); c = mix(c, uSeed, seed(uv, dir * (0.5 + 0.08 * sin(float(k) * 5.1)), dir, vec2(0.085, 0.045))); }` : ''}
-        ${o.style === 4 ? `c = mix(c, uPith, smoothstep(0.24, 0.2, rr)); c *= 0.93 + 0.1 * smoothstep(0.3, 0.9, abs(fract(ang / 6.2832 * 16.0) - 0.5) * 2.0);` : ''}
-        ${o.style === 5 ? `c = mix(c, uPith, smoothstep(0.5, 0.32, length(uv * vec2(0.62, 1.0)))); c = mix(c, uFlesh * 1.15, smoothstep(0.2, 0.08, abs(rr - 0.62)) * 0.25);
-        vec2 cell = floor(vec2(ang * 3.0, rr * 9.0)); c = mix(c, uSeed, step(0.55, hash(cell)) * smoothstep(0.8, 0.86, rr) * smoothstep(0.07, 0.03, length(fract(vec2(ang * 3.0, rr * 9.0)) - 0.5)));` : ''}
-        ${o.style === 6 ? `c = mix(c, uPith, smoothstep(0.62, 0.5, rr) * 0.7);` : ''}
+        c += uFlesh * 0.12 * smoothstep(0.6, 1.0, hash(floor(vec2(rr * 14.0, ang * 9.0)))); } // the little juice sacs
+        if (uStyle == 3.0) {c = mix(c, uFlesh * 1.12, smoothstep(0.6, 0.2, rr) * 0.5);
+        for (int k = 0; k < 9; k++) { float a = float(k) * 0.6981 + 0.2 + 0.25 * sin(float(k) * 3.7); vec2 dir = vec2(cos(a), sin(a)); c = mix(c, uSeed, seed(uv, dir * (0.5 + 0.08 * sin(float(k) * 5.1)), dir, vec2(0.085, 0.045))); }}
+        if (uStyle == 4.0) {c = mix(c, uPith, smoothstep(0.24, 0.2, rr)); c *= 0.93 + 0.1 * smoothstep(0.3, 0.9, abs(fract(ang / 6.2832 * 16.0) - 0.5) * 2.0);}
+        if (uStyle == 5.0) {c = mix(c, uPith, smoothstep(0.5, 0.32, length(uv * vec2(0.62, 1.0)))); c = mix(c, uFlesh * 1.15, smoothstep(0.2, 0.08, abs(rr - 0.62)) * 0.25);
+        vec2 cell = floor(vec2(ang * 3.0, rr * 9.0)); c = mix(c, uSeed, step(0.55, hash(cell)) * smoothstep(0.8, 0.86, rr) * smoothstep(0.07, 0.03, length(fract(vec2(ang * 3.0, rr * 9.0)) - 0.5)));}
+        if (uStyle == 6.0) {c = mix(c, uPith, smoothstep(0.62, 0.5, rr) * 0.7);}
         c += vec3(0.09) * step(0.96, hash(floor(uv * 34.0))); // wet: a few cells catch the light
         c = mix(c, uPith, smoothstep(uBands.x + uBands.y + 0.01, uBands.x + uBands.y - 0.01, edge) * step(0.001, uBands.y));
         c = mix(c, uRind, smoothstep(uBands.x + 0.01, uBands.x - 0.01, edge));
@@ -55,7 +55,7 @@ export function fleshLook(o: Inside) {
       }`,
   });
   m.cull = CULLFACE_FRONT;
-  m.setParameter('uFlesh', linear(o.flesh)); m.setParameter('uRind', linear(o.rind)); m.setParameter('uPith', linear(o.pith)); m.setParameter('uSeed', linear(o.seed)); m.setParameter('uBands', [o.rindW, o.pithW]);
+  m.setParameter('uFlesh', linear(o.flesh)); m.setParameter('uRind', linear(o.rind)); m.setParameter('uPith', linear(o.pith)); m.setParameter('uSeed', linear(o.seed)); m.setParameter('uBands', [o.rindW, o.pithW]); m.setParameter('uStyle', o.style);
   m.setParameter('uCenter', [0, 0, 0]); m.setParameter('uAxis', [1, 0, 0]); m.setParameter('uR', 1);
   m.update();
   return own(m);
@@ -69,19 +69,25 @@ export function faceOf(obj: Entity, r: number) {
 }
 
 // ---- sprites: many small flat things in one draw, each with a place, a size, a turn, a stretch and a colour ------------
-function sprites(parent: GraphNode, mesh: Mesh, count: number, fragment: string, additive: boolean) {
+// One shader for all three (`mode` picks the look), so the round compiles it once.
+const SPRITE = [
+  `float l = length(vAt); vec3 c = vColor.rgb * (1.1 - 0.45 * smoothstep(0.45, 1.0, l)) + vec3(1.0) * smoothstep(0.38, 0.05, length(vAt - vec2(-0.32, 0.36))) * 0.85; gl_FragColor = vec4(gammaCorrectOutput(c), vColor.a * smoothstep(1.0, 0.86, l));`, // a bead
+  `float l = length(vAt * vec2(1.0, 1.2)); vec3 c = vColor.rgb * mix(1.12, 0.72, smoothstep(0.2, 0.9, l)); gl_FragColor = vec4(gammaCorrectOutput(c), vColor.a);`, // a splash
+  `float across = 1.0 - abs(vAt.y * 2.0), along = 1.0 - abs(vAt.x * 2.0); float core = smoothstep(0.0, 0.7, across) * smoothstep(0.0, 0.5, along); gl_FragColor = vec4(gammaCorrectOutput(mix(vColor.rgb, vec3(1.0), core)), core * vColor.a);`, // the line of the cut
+];
+function sprites(parent: GraphNode, mesh: Mesh, count: number, mode: number, additive: boolean) {
   const m = new ShaderMaterial({
-    uniqueName: `slice-sprite-${fragment.length}`,
+    uniqueName: 'slice-sprite',
     attributes: { vertex_position: SEMANTIC_POSITION, aPlace: SEMANTIC_ATTR12, aColor: SEMANTIC_ATTR13, aTurn: SEMANTIC_ATTR14 },
     vertexGLSL: `attribute vec3 vertex_position; attribute vec4 aPlace; attribute vec4 aColor; attribute vec4 aTurn;
       uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec4 vColor; varying vec2 vAt;
       void main(void) { vColor = aColor; vAt = vertex_position.xy; vec2 p = vertex_position.xy * aTurn.zw * aPlace.w; p = vec2(p.x * aTurn.x - p.y * aTurn.y, p.x * aTurn.y + p.y * aTurn.x);
         gl_Position = matrix_viewProjection * matrix_model * vec4(vec3(p, 0.0) + aPlace.xyz, 1.0); }`,
     fragmentGLSL: `#include "gammaPS"
-      varying vec4 vColor; varying vec2 vAt;
-      void main(void) { ${fragment} }`,
+      varying vec4 vColor; varying vec2 vAt; uniform float uMode;
+      void main(void) { if (uMode < 0.5) { ${SPRITE[0]} } else if (uMode < 1.5) { ${SPRITE[1]} } else { ${SPRITE[2]} } }`,
   });
-  m.blendType = additive ? BLEND_ADDITIVEALPHA : BLEND_NORMAL; m.depthWrite = false; m.cull = CULLFACE_NONE; m.update();
+  m.setParameter('uMode', mode); m.blendType = additive ? BLEND_ADDITIVEALPHA : BLEND_NORMAL; m.depthWrite = false; m.cull = CULLFACE_NONE; m.update();
   own(m);
   const format = new VertexFormat(app.graphicsDevice, [{ semantic: SEMANTIC_ATTR12, components: 4, type: TYPE_FLOAT32 }, { semantic: SEMANTIC_ATTR13, components: 4, type: TYPE_FLOAT32 }, { semantic: SEMANTIC_ATTR14, components: 4, type: TYPE_FLOAT32 }]);
   const data = new Float32Array(count * 12), buffer = own(new VertexBuffer(app.graphicsDevice, format, count, { usage: BUFFER_DYNAMIC, data: data.buffer as ArrayBuffer }));
@@ -120,12 +126,9 @@ const splash = () => {
 // Juice colours are the flesh at its most vivid; the wall is warm and dark, so they are never pale.
 export function juice(parent: GraphNode) {
   const BEADS = 220, SPLATS = 36, LINES = 6;
-  const beads = sprites(parent, disc(16), BEADS,
-    `float l = length(vAt); vec3 c = vColor.rgb * (1.1 - 0.45 * smoothstep(0.45, 1.0, l)) + vec3(1.0) * smoothstep(0.38, 0.05, length(vAt - vec2(-0.32, 0.36))) * 0.85; gl_FragColor = vec4(gammaCorrectOutput(c), vColor.a * smoothstep(1.0, 0.86, l));`, false);
-  const splats = sprites(parent, splash(), SPLATS,
-    `float l = length(vAt * vec2(1.0, 1.2)); vec3 c = vColor.rgb * mix(1.12, 0.72, smoothstep(0.2, 0.9, l)); gl_FragColor = vec4(gammaCorrectOutput(c), vColor.a);`, false);
-  const lines = sprites(parent, meshOf([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], [0, 1, 2, 0, 2, 3]), LINES,
-    `float across = 1.0 - abs(vAt.y * 2.0), along = 1.0 - abs(vAt.x * 2.0); float core = smoothstep(0.0, 0.7, across) * smoothstep(0.0, 0.5, along); gl_FragColor = vec4(gammaCorrectOutput(mix(vColor.rgb, vec3(1.0), core)), core * vColor.a);`, true);
+  const beads = sprites(parent, disc(16), BEADS, 0, false);
+  const splats = sprites(parent, splash(), SPLATS, 1, false);
+  const lines = sprites(parent, meshOf([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], [0, 1, 2, 0, 2, 3]), LINES, 2, true);
   const bead = Array.from({ length: BEADS }, () => ({ life: 0, max: 1, x: 0, y: 0, vx: 0, vy: 0, size: 0, rgb: [1, 1, 1] }));
   const splat = Array.from({ length: SPLATS }, () => ({ life: 0, x: 0, y: 0, size: 0, angle: 0, stretch: 1, rgb: [1, 1, 1] }));
   const line = Array.from({ length: LINES }, () => ({ life: 0, x: 0, y: 0, angle: 0, len: 0 }));
