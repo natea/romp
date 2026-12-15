@@ -6,7 +6,7 @@
 // Pieces are built once, before "Go", and recycled from behind the camera to the far end. Houses, gates and bunting
 // are made here in code (one mesh, one draw call each, colours painted into the vertices); the trees are Kenney's.
 import { Mesh, StandardMaterial, type Entity } from 'playcanvas';
-import { app, bend, color, solid, fitted, glowLook, ground, lit, node, own, shade, shapes, sky, type Scene, type View } from './engine.ts';
+import { app, bend, color, solid, fitted, glowLook, ground, instanced, lit, node, own, shade, shapes, sky, type Scene, type View } from './engine.ts';
 
 export const FAR = -70, LANE = 1.7; // where things come into being, and how wide a lane is
 const A = '/assets/kit/', C = '/assets/city/', N = '/assets/nature/';
@@ -129,7 +129,18 @@ function gate(pt: Paint, x: number, tall: number, col: RGB) {
 }
 
 type Piece = { e: Entity; place: Place; z: number; busy: boolean };
-type Place = 'village' | 'forest' | 'gate';
+type Place = 'village' | Wood | 'gate';
+// Three woods, each its own colour: summer green, autumn fire, spring blossom. Leaves are repainted per tree (the
+// shared material stays shared), the bark darkened so trunks stop looking pink against the grass.
+type Wood = 'forest' | 'autumn' | 'blossom';
+const LEAVES: Record<Wood, string[]> = { forest: ['#16a34a', '#22c55e', '#15803d', '#4d7c0f'], autumn: ['#ea580c', '#dc2626', '#f59e0b', '#c2410c', '#facc15'], blossom: ['#f9a8d4', '#f472b6', '#fbcfe8', '#e879f9', '#ffffff'] };
+// What drifts through the air in each place: leaves, petals, confetti.
+const AIR: Record<Exclude<Place, 'gate'>, string[]> = { village: ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ec4899'], forest: ['#a3e635', '#4ade80', '#facc15'], autumn: ['#f97316', '#dc2626', '#fbbf24'], blossom: ['#fbcfe8', '#f9a8d4', '#ffffff'] };
+const toLinear = (h: string) => { const c = color(h); return new Float32Array([c.r, c.g, c.b].map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))); };
+function paintTree(e: Entity, leaf: string) {
+  for (const r of e.findComponents('render') as unknown as { meshInstances: { material: { name: string }; setParameter: (n: string, v: Float32Array) => void }[] }[])
+    for (const mi of r.meshInstances) { const n = mi.material.name; if (n.startsWith('leafs')) mi.setParameter('material_diffuse', toLinear(leaf)); else if (n.startsWith('woodBark')) mi.setParameter('material_diffuse', toLinear(n === 'woodBarkDark' ? '#3f2a1d' : '#6b4226')); }
+}
 
 export async function makeWorld({ scene, root, n, stage, trackX, view, horizon = 0.63 }: { scene: Scene; root: Entity; n: number; stage: number; trackX: (p: number) => number; view: View; horizon?: number }) {
   const night = stage >= 3;
@@ -149,7 +160,7 @@ export async function makeWorld({ scene, root, n, stage, trackX, view, horizon =
   // Models: every instance is a clone of one fitted original.
   const [coin, star, heart, trees, bushes, farTrees] = await Promise.all([
     fitted(A + 'coin-gold.glb', 0.95), fitted(A + 'star.glb', 1.2), fitted(A + 'heart.glb', 1.2),
-    Promise.all([[N + 'tree_oak.glb', 9], [N + 'tree_fat.glb', 8], [N + 'tree_detailed.glb', 9.5], [N + 'tree_pineTallA.glb', 11], [A + 'tree.glb', 7]].map(([u, s]) => fitted(u as string, s as number, true))),
+    Promise.all([[N + 'tree_oak.glb', 9], [N + 'tree_fat.glb', 8], [N + 'tree_detailed.glb', 9.5], [N + 'tree_pineTallA.glb', 11]].map(([u, s]) => fitted(u as string, s as number, true))),
     Promise.all([[N + 'plant_bushLarge.glb', 2.6], [N + 'flower_redA.glb', 1.1], [N + 'mushroom_redGroup.glb', 1.2], [N + 'plant_bush.glb', 1.8], [N + 'flower_yellowA.glb', 1.1], [N + 'rock_largeA.glb', 2], [N + 'log_stack.glb', 2]].map(([u, s]) => fitted(u as string, s as number, true))),
     Promise.all((night ? [C + 'low-detail-building-a.glb', C + 'low-detail-building-c.glb', C + 'low-detail-building-e.glb', C + 'low-detail-building-wide-a.glb'] : [N + 'tree_oak.glb', N + 'tree_fat.glb', N + 'tree_detailed.glb', N + 'tree_pineTallA.glb']).map((u, i) => fitted(u, night ? 15 + i * 3 : 10 + i * 1.5, true))),
   ]);
@@ -201,26 +212,30 @@ export async function makeWorld({ scene, root, n, stage, trackX, view, horizon =
     for (const s of [-1, 1]) { houses(pt, s, edge + 0.9 + Math.random() * 0.4); pt.quad(s > 0 ? [[edge - 0.1, 0.02, SEG / 2], [edge + 1.4, 0.02, SEG / 2], [edge + 1.4, 0.02, -SEG / 2], [edge - 0.1, 0.02, -SEG / 2]] : [[-edge - 1.4, 0.02, SEG / 2], [-edge + 0.1, 0.02, SEG / 2], [-edge + 0.1, 0.02, -SEG / 2], [-edge - 1.4, 0.02, -SEG / 2]], [0, 1, 0], [hex('#e7d3b0')]); }
     if (k % 2 === 0) bunting(pt, edge + 1.2, 6.2, rnd(-4, 4), 1.2);
     make('village', node(root, pt.mesh(), look));
-    // A forest piece: big trees close to the road, bushes and flowers at their feet.
-    const f = node(root);
-    for (const s of [-1, 1]) {
-      for (let j = 0; j < 2; j++) { const t = put(f, pick(trees), s * (edge + rnd(1.6, 3.4) + j * 3.2), 0, rnd(-SEG / 2, SEG / 2)); t.setLocalEulerAngles(0, rnd(0, 360), 0); const sc = rnd(0.85, 1.25); t.setLocalScale(sc, sc, sc); }
-      for (let j = 0; j < 3; j++) put(f, pick(bushes), s * (edge + rnd(0.4, 1.6)), 0, rnd(-SEG / 2, SEG / 2)).setLocalEulerAngles(0, rnd(0, 360), 0);
+    // A piece of each wood: big trees close to the road (one leaning its canopy over it), a carpet of flowers and bushes.
+    for (const wood of ['forest', 'autumn', 'blossom'] as Wood[]) {
+      const f = node(root);
+      for (const s of [-1, 1]) {
+        for (let j = 0; j < 3; j++) { const t = put(f, pick(trees), s * (edge + (j ? rnd(2.4, 4) + (j - 1) * 3.4 : rnd(1.5, 2.0))), 0, rnd(-SEG / 2, SEG / 2)); t.setLocalEulerAngles(0, rnd(0, 360), 0); const sc = rnd(0.9, 1.3); t.setLocalScale(sc, sc, sc); paintTree(t, pick(LEAVES[wood])); }
+        for (let j = 0; j < 5; j++) { const b2 = put(f, pick(bushes), s * (edge + rnd(0.3, 2.6)), 0, rnd(-SEG / 2, SEG / 2)); b2.setLocalEulerAngles(0, rnd(0, 360), 0); if (wood !== 'forest') paintTree(b2, pick(LEAVES[wood])); }
+      }
+      make(wood, f);
     }
-    make('forest', f);
   }
   for (let k = 0; k < 3; k++) { const pt = new Paint(); gate(pt, edge + 0.6, 7.5, hex(['#dc2626', '#2563eb', '#7c3aed'][k])); make('gate', node(root, pt.mesh(), look)); }
   // Far away, behind everything: big trees or a skyline that barely moves.
   const far = Array.from({ length: 18 }, (_, i) => { const side = i % 2 ? 1 : -1, x = side * (edge + (night ? 24 : 14) + Math.random() * 12), z = FAR + ((i + Math.random() * 0.6) / 18) * (-FAR + 12); return { e: put(root, farTrees[i % farTrees.length], x, 0, z), x, z }; });
 
   // What comes next: a few pieces of one place, a gate, a few of another… The run starts in the village.
-  const plan = { place: 'village' as Place, left: 7, gate: false };
+  const plan = { place: 'village' as Place, left: 6, gate: false, woods: Math.floor(Math.random() * 3) };
   const nextPlace = (): Place => {
     if (plan.gate) { plan.gate = false; return 'gate'; }
     if (--plan.left > 0) return plan.place;
-    plan.place = plan.place === 'village' ? 'forest' : 'village'; plan.left = 6 + Math.floor(Math.random() * 4); plan.gate = true;
+    plan.place = plan.place === 'village' ? (['forest', 'autumn', 'blossom'] as Wood[])[plan.woods++ % 3] : 'village'; plan.left = 5 + Math.floor(Math.random() * 3); plan.gate = true;
     return nextPlace();
   };
+  const air = instanced(root, shapes.quad(0.22, 0.14), 70, 1), bits = Array.from({ length: 70 }, () => ({ x: rnd(-9, 9), y: rnd(0, 8), z: rnd(FAR * 0.6, 6), s: rnd(0.6, 1.4), ph: rnd(0, 6.3) }));
+  let here: Place = 'village', painted_: Place | '' = '';
   const lay = (z: number) => { const place = nextPlace(), piece = pieces.find((p) => p.place === place && !p.busy) ?? pieces.find((p) => p.place === 'village' && !p.busy)!; piece.busy = true; piece.z = z; piece.e.enabled = true; piece.e.setLocalPosition(0, 0, z); };
   let tail = 12 - SEG / 2;
   while (tail > FAR - 24) { lay(tail); tail -= SEG; }
@@ -233,10 +248,19 @@ export async function makeWorld({ scene, root, n, stage, trackX, view, horizon =
       drive(move: number, dist: number, _dt: number) {
         if (!lit_) { lit_ = true; solid(scene.root); } // the runners too, once they are on stage
         tail += move;
-        for (const p of pieces) if (p.busy) { p.z += move; if (p.z > 12 + SEG / 2) { p.busy = false; p.e.enabled = false; } else p.e.setLocalPosition(0, 0, p.z); }
+        for (const p of pieces) if (p.busy) { p.z += move; if (p.place !== 'gate' && Math.abs(p.z - 0) <= SEG / 2) here = p.place; if (p.z > 12 + SEG / 2) { p.busy = false; p.e.enabled = false; } else p.e.setLocalPosition(0, 0, p.z); }
         while (tail > FAR - 24) { lay(tail); tail -= SEG; }
         for (const s of far) { if ((s.z += move * 0.6) > 12) s.z += FAR - 24; s.e.setLocalPosition(s.x, 0, s.z); }
         heaven.drive(dist); earth.drive(dist);
+        // Leaves, petals or confetti drift down through the air, coloured by where you are.
+        if (here !== painted_) { painted_ = here; const cols = AIR[here as Exclude<Place, 'gate'>] ?? AIR.village; bits.forEach((_, i) => air.paint(i, cols[i % cols.length])); }
+        const t = dist * 0.07;
+        bits.forEach((b, i) => {
+          b.z += move * 0.85; b.y -= _dt * 0.9; b.x += Math.sin(t + b.ph) * _dt * 0.8;
+          if (b.z > 7 || b.y < 0) { b.z = rnd(FAR * 0.6, -10); b.y = rnd(3, 8); b.x = rnd(-9, 9); }
+          air.place(i, b.x, b.y, b.z, b.s * (0.6 + 0.4 * Math.abs(Math.sin(t * 3 + b.ph))));
+        });
+        air.commit();
         // The road ahead sweeps one way and the other, and rolls over gentle crests.
         bend(0.0055 * Math.sin(dist / 110) + 0.0018 * Math.sin(dist / 41 + 1), -0.0012 + 0.0016 * Math.sin(dist / 140 + 2));
       },
