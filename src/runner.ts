@@ -10,8 +10,10 @@ export type Body = Pick<Player, 'present' | 'lift' | 'liftV' | 'steer'>;
 export type Hit = 'barrels' | 'beam' | 'crates';
 // The chase camera, measured off the reference: high and well back, looking down the road, so the runner is a small,
 // whole figure low in the frame (about a sixth of its height, feet three-quarters of the way down) and the road ahead is open.
-const CAM = { x: 1.6, y: 6.4, z: 10.6, lookY: 0.2, lookZ: -16 }; // x: a little off to the side, a three-quarter view, so you see a face and swinging arms, not just a head
-export const view: View = { position: [CAM.x, CAM.y, CAM.z], fov: 55, near: 0.1, far: 140, lookAt: [0, CAM.lookY, CAM.lookZ] };
+// x: a little off to the side, a three-quarter view. near: nothing within 5 m of the lens is drawn (the runner is 11 m away),
+// so a house, a tree or an arch the camera passes never fills the screen with one block of colour.
+const CAM = { x: 0.6, y: 6.2, z: 10.2, lookY: 0.2, lookZ: -16, near: 5 };
+export const view: View = { position: [CAM.x, CAM.y, CAM.z], fov: 55, near: CAM.near, far: 140, lookAt: [0, CAM.lookY, CAM.lookZ] };
 const DEG = 180 / Math.PI;
 const easeFlip = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 // Who runs: a kid each, from Kenney's Mini Characters (CC0), with their own sprint, jump, fall, crouch and fall-over.
@@ -21,7 +23,7 @@ const MOVES = ['sprint', 'jump', 'fall', 'crouch', 'die'] as const;
 type Move = (typeof MOVES)[number];
 const TALL = 2.0, LINE = 1.075;
 // Alone, the kid turns a touch toward the camera (which stands off to the right), so a face and an arm show past the hair.
-const FACE = [14, 0];
+const FACE = [10, 0];
 
 export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number; far: number; trackX: (p: number) => number }) {
   const { n, lane, far, trackX } = o, kids = await Promise.all(Array.from({ length: n }, (_, p) => instantiate(PEOPLE[p % PEOPLE.length]))), shells = await Promise.all(Array.from({ length: n }, (_, p) => instantiate(PEOPLE[p % PEOPLE.length])));
