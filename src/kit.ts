@@ -3,7 +3,7 @@
 import type { Entity, GraphNode } from 'playcanvas';
 import { cutout, playerCount, players, sim, tuning, wantCutout } from './pose.ts';
 import { CUT } from './cut.ts';
-import { blip, chime, say, sfx, whoosh } from './audio.ts';
+import { blip, chime, reward, riser, say, sfx, whoosh } from './audio.ts';
 import { chordEar, chordNotes, chordPrompts, type ChordState } from './chords.ts';
 import { midi, onNotes } from './midi.ts';
 import { BODY_JOINTS, H, W, bodyLook, cutoutLook, feedUnit, flat, glowLook, instanced, node, mirrorOn, refreshCutouts, ribbon, shapes, show, trailLook, type Scene, type View } from './engine.ts';
@@ -47,7 +47,7 @@ export function countdown(hud: Hud, t: number, length: number) {
   lastCue = cue;
   if (t < 0 || cue === 'go') say(cue); // the announcer counts you in: "3, 2, 1, go"
   else if (left === 10) say('hurry_up');
-  else if (cue && left <= 5) sfx('tick', { vol: 0.6, jitter: 0 }) || blip(1000, 0.04);
+  else if (cue && left <= 5) { sfx('tick', { vol: 0.6, jitter: 0 }) || blip(1000, 0.04); if (left === 2) riser(); }
 }
 
 // Call the returned tick(dt) once per frame: seconds into the round (negative during the countdown), or null once over.
@@ -100,6 +100,7 @@ export const comboText = (combo: number) => (combo >= 5 ? `Combo ×${combo}` : '
 // Rising pitch with the combo is the oldest trick in the book, and it works: a sample for body, and a chime for the climb
 // that walks up the chord the band is playing, so a streak sounds like a tune on top of the music.
 export function hitSound(family: string, combo = 0, vol = 0.8) {
+  if (reward(family, combo, vol)) return;
   sfx(family, { vol, rate: 1 + Math.min(combo, 12) * 0.03 });
   if (combo >= 3) chime(Math.min(combo, 24) - 3);
 }

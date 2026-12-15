@@ -1,1 +1,1 @@
-{"kit":["kick","snare","clap","hat","open","shaker","crash","tom","riser","boom","applause","cheer"],"tones":{"bass":[33,45],"ep":[60,72],"pad":[48,60,72],"mallet":[72,84],"pluck":[69,81],"bell":[84]},"loop":{"pad":[0.5,3.5]}}
+{"kit":["kick","snare","clap","hat","open","shaker","crash","tom","riser","boom","applause","cheer"],"tones":{"bass":[33,45],"ep":[60,72],"pad":[48,60,72],"mallet":[72,84],"pluck":[69,81],"bell":[84],"coin":[84]},"loop":{"pad":[0.5,3.5]}}

@@ -106,6 +106,7 @@ export function whoosh(power = 0.5) {
 
 // Play one of a family's samples at random, slightly re-pitched each time so repeats never sound machine-gunned.
 export function sfx(family: string, { vol = 0.8, rate = 1, jitter = 0.08 } = {}) {
+  if (family === 'confirmation' && band && m.style) { const at = audio().currentTime; chime(2, vol * 0.3, 'bell', at); chime(4, vol * 0.3, 'bell', at + 0.07); return 0.3; } // "yes!" in the band's key
   const set = buffers.get(family);
   if (!set) return false;
   const src = audio().createBufferSource(), g = audio().createGain();
@@ -207,8 +208,14 @@ export function say(...lines: string[]) {
     voiceFree = at + set[0].duration + 0.05;
     musicBus.gain.setTargetAtTime(0.25, at, 0.05);
     musicBus.gain.setTargetAtTime(0.55, voiceFree, 0.3);
+    if (CHEERS.includes(line)) crowd('cheer', 0.45);
+    if (line === 'hurry_up') m.finale = true; // the last ten seconds: the whole band, now
+    if (line === 'time_over' || line === 'game_over') m.ending = true; // the next stop() is the end of a round: finish on a chord
   }
 }
+const CHEERS = ['new_highscore', 'congratulations', 'you_win', 'level_up', 'mission_completed'];
+// The rise into the end of a round: starts two seconds out, so it peaks as time runs out.
+export const riser = () => { if (m.style) drum('riser', audio().currentTime, 0.3); };
 export const jingle = (kind: 'win' | 'level') => sfx(`jingle_${kind}`, { vol: 0.9, jitter: 0 });
 // The crowd: applause for a good moment, a cheer for a great one.
 export const crowd = (kind: 'applause' | 'cheer', vol = 0.5) => { if (kit.has(kind)) drum(kind, audio().currentTime, vol, 1, fxBus); };
@@ -276,7 +283,7 @@ const BASS = { four: [0, 2, 4, 6, 8, 10, 12, 14], break: [0, 3, 7, 10, 12], half
 const COMP = { four: [2, 6, 10, 14], break: [3, 6, 11, 14], half: [0], push: [3, 6, 10, 14] };
 const m = {
   style: null as Style | null, start: 0, step: 0, target: 0.3, tier: 1, on: true, timer: 0, tonic: 0, chord: chordOf(0, 'maj') as Chord,
-  held: [] as number[], expect: [] as number[], last: 60, keysAt: -Infinity, padChord: null as Chord | null, fill: false,
+  held: [] as number[], expect: [] as number[], last: 60, keysAt: -Infinity, padChord: null as Chord | null, fill: false, finale: false, ending: false,
 };
 // Notes of a chord stacked upward from `lo`, each in the octave just above it.
 const same = (a: Chord, b: Chord) => a.root === b.root && a.tones.join() === b.tones.join();
@@ -314,13 +321,28 @@ export const music = {
   get beat() { return m.style ? 60 / m.style.bpm : 0.5; },
   // `at` = the audio-clock moment of beat zero, so a game can lock its own timing to the music.
   start(theme: Theme, at = audio().currentTime + 0.1, intensity = 0.3) {
-    music.stop();
+    m.ending = false; music.stop();
     const style: Style = THEMES[theme];
-    Object.assign(m, { style, start: at, step: 0, target: intensity, tier: tierOf(intensity), on: true, tonic: style.tonic, chord: chordOf(style.tonic, style.prog[0][1]), padChord: null, fill: false });
+    Object.assign(m, { style, start: at, step: 0, target: intensity, tier: tierOf(intensity), on: true, tonic: style.tonic, chord: chordOf(style.tonic, style.prog[0][1]), padChord: null, fill: false, finale: false });
     m.timer = window.setInterval(schedule, 25);
     schedule();
   },
-  stop() { clearInterval(m.timer); m.style = null; if (ctx) { hush(() => true, 0.2); harmBus.gain.cancelScheduledValues(0); harmBus.gain.value = 1; } },
+  // At the end of a round (after "time over") the band does not just stop: one last hit on the home chord, left to ring.
+  stop() {
+    clearInterval(m.timer);
+    const s = m.style, end = m.ending;
+    m.style = null; m.ending = false;
+    if (!ctx) return;
+    harmBus.gain.cancelScheduledValues(0); harmBus.gain.value = 1;
+    const now = ctx.currentTime;
+    if (!s) return; // already stopped: leave the last chord ringing
+    if (!end || ctx.state !== 'running' || !band || !m.on) { hush(() => true, 0.2); return; }
+    hush((t) => t.at > now + 0.005 || t.pad, 0.1);
+    const c = s.follow ? m.chord : chordOf(m.tonic, s.prog[0][1]), ok = s.follow ? safeTones(c, m.held) : c.tones;
+    drum('crash', now, 0.45); drum('kick', now, 0.95); drum('boom', now, 0.4);
+    tone('bass', 31 + (((c.root - 31) % 12) + 12) % 12, now, 1.4, 0.34, { release: 0.5 });
+    for (const n of stack(ok, 64)) { tone('ep', n, now, 1.6, 0.07, { release: 0.6 }); tone('pad', n + 12, now, 0.8, 0.06, { attack: 0.01, release: 0.9 }); }
+  },
   intensity(v: number) { m.target = Math.max(0, Math.min(1, v)); },
   gate(on: boolean) { m.on = on; if (!on) hush(() => true, 0.03); else m.padChord = null; }, // Freeze: the band stops dead, and comes back in
   // Chord Duel: the notes the pianist is about to be asked for. The band leaves out anything that would rub against them,
@@ -339,12 +361,22 @@ export const music = {
 };
 
 // A chime on the band's own chord: rewards climb a ladder of chord tones, so a streak of them is a tune, never a clash.
-export function chime(step: number, vol = 0.12) {
+export function chime(step: number, vol = 0.12, kind = 'bell', at = audio().currentTime) {
   if (!band) return blip(440 * 2 ** (Math.min(step, 24) / 12), 0.07, 'triangle', undefined, 0.06);
   const c = m.style ? chordAt(Math.floor(m.step / 16)) : chordOf(0, 'maj'), ok = m.style?.follow ? safeTones(c, [...m.held, ...m.expect]) : c.tones;
   const ladder = stack(ok.length ? ok : c.tones, 72), n = ladder[step % ladder.length] + 12 * Math.floor(step / ladder.length);
-  const at = audio().currentTime;
-  tone('bell', Math.min(n, 100), at, 0.4, vol, { release: 0.4 });
+  tone(kind, n > 96 ? n - 12 * Math.ceil((n - 96) / 12) : n, at, 0.4, vol, { release: 0.4 }); // past the top, back down an octave: still a chord tone
+}
+// A pickup or a clear, as a game reports it (`combo`: how many in a row). Coins become a rising tune on the band's chord;
+// clears keep their swoosh and add the next chord tone; every tenth in a row (every fifth clear) the crowd joins in.
+// Returns false when there is nothing tuned for this sound, and the caller plays its own.
+export function reward(family: string, combo: number, vol: number) {
+  if (combo >= 10 && combo % 10 === 0) crowd(combo >= 20 ? 'cheer' : 'applause', 0.4);
+  else if (family === 'phaseJump' && combo >= 5 && combo % 5 === 0) crowd('applause', 0.35);
+  if (!band) return false;
+  if (family === 'pepSound') { chime(Math.max(0, combo - 1), Math.min(0.2, vol * 0.3), 'coin'); return true; }
+  if (family === 'phaseJump') { sfx(family, { vol, jitter: 0.02 }); chime(Math.min(combo, 12), vol * 0.3); return true; }
+  return false;
 }
 
 function schedule() {
@@ -354,7 +386,7 @@ function schedule() {
   for (; m.start + m.step * stepLen < c.currentTime + 0.12; m.step++) {
     const at = m.start + m.step * stepLen, i = m.step % 16, bar = Math.floor(m.step / 16), late = at < c.currentTime;
     // The arrangement moves on bar lines: up a tier after a drum fill, down a tier at once.
-    const want = tierOf(m.target);
+    const want = tierOf(m.finale ? 1 : m.target);
     if (i === 0) {
       const was = m.tier;
       m.tier = want > m.tier && m.fill ? m.tier + 1 : Math.min(m.tier, want);

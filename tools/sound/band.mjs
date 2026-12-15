@@ -66,7 +66,7 @@ const kit = {
 
 // Pitched: one recording at `root`, replayed faster or slower for the notes around it.
 const tones = {
-  bass: [33, 45], ep: [60, 72], pad: [48, 60, 72], mallet: [72, 84], pluck: [69, 81], bell: [84],
+  bass: [33, 45], ep: [60, 72], pad: [48, 60, 72], mallet: [72, 84], pluck: [69, 81], bell: [84], coin: [84],
 };
 function voice(kind, m) {
   const f = hz(m);
@@ -87,6 +87,11 @@ function voice(kind, m) {
   }
   if (kind === 'mallet') { // marimba-ish: three partials, the high ones gone almost at once
     const s = 1.4; return env(mix(...[[1, 0.5, 1], [3.93, 0.06, 0.35], [9.2, 0.015, 0.2]].map(([r, tau, g]) => [buf(s).map((_, i) => Math.sin((TAU * f * r * i) / SR) * Math.exp(-i / SR / tau)), g])), (t) => Math.min(1, t / 0.001));
+  }
+  if (kind === 'coin') { // a coin: a bright square-ish ping that flicks up a fourth, the way coins have always sounded
+    const s = 0.45, y = buf(s); let ph = 0;
+    for (let i = 0; i < y.length; i++) { const t = i / SR; ph += (TAU * f * (t < 0.055 ? 1 : 4 / 3)) / SR; const sq = Math.sin(ph) + Math.sin(3 * ph) / 3 + Math.sin(5 * ph) / 6; y[i] = sq * Math.min(1, t / 0.001) * Math.exp(-Math.max(0, t - 0.055) / 0.12); }
+    return fadeOut(biquad(y, 'lp', 7000), 0.02);
   }
   if (kind === 'bell') { const s = 2.2; return env(mix(...[[1, 1.2, 1], [2.76, 0.4, 0.4], [5.4, 0.15, 0.25], [8.9, 0.05, 0.15]].map(([r, tau, g]) => [buf(s).map((_, i) => Math.sin((TAU * f * r * i) / SR) * Math.exp(-i / SR / tau)), g])), (t) => Math.min(1, t / 0.001)); }
   // pluck: a bright saw lead that closes quickly, for hooks
@@ -113,7 +118,7 @@ function crowd(secs, cheer) {
 const index = { kit: [], tones: {} };
 const save = (name, x, peak = 0.9) => {
   writeFileSync(tmp, Buffer.from(norm(x, peak).buffer));
-  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'f32le', '-ar', String(SR), '-ac', '1', '-i', tmp, '-c:a', 'libvorbis', '-q:a', '4', join(out, `${name}.ogg`)]);
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'f32le', '-ar', String(SR), '-ac', '1', '-i', tmp, '-c:a', 'libvorbis', '-q:a', '4', '-serial_offset', '1', '-fflags', '+bitexact', join(out, `${name}.ogg`)]);
 };
 for (const [name, make] of Object.entries(kit)) { save(name, make()); index.kit.push(name); }
 save('applause', crowd(3.5, false)); save('cheer', crowd(3.2, true)); index.kit.push('applause', 'cheer');
