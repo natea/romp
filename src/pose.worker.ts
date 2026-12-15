@@ -7,6 +7,10 @@ import { FilesetResolver, HandLandmarker, PoseLandmarker, type MPMask, type Norm
 type Fileset = Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
 let fileset: Fileset, landmarker: PoseLandmarker | undefined, hands: HandLandmarker | null | undefined, origin = '';
 let gpu = false, handsTold = false, probing = false;
+// Fists: the pose worker passes palm crops to a second worker of this same file over `handPort`, one at a time.
+let handPort: MessagePort | null = null, handBusy = false;
+// In the build MediaPipe's glue is a classic script (public/wasm); in dev this is a module worker and needs the ES module glue.
+const loadFileset = () => import.meta.env.DEV ? FilesetResolver.forVisionTasks(`${origin}/node_modules/@mediapipe/tasks-vision/wasm`, true) : FilesetResolver.forVisionTasks(`${origin}/wasm`);
 let clockShift = 0; // worker clock → page clock: each has its own performance.now() zero
 let gripRect: number[] | null = null; // [x, y, size] as fractions of the frame, while a menu wants the fist read
 // Two players: this tracker looks at one side of the picture only, for one seat, with the light single-person model
@@ -18,15 +22,18 @@ const glCanvas = new OffscreenCanvas(1, 1); // the pose model's GPU context live
 const gpuThenCpu = <T,>(make: (delegate: 'GPU' | 'CPU') => Promise<T>) => make('GPU').then((v) => ({ v, delegate: 'GPU' }), () => make('CPU').then((v) => ({ v, delegate: 'CPU' })));
 
 // Fist or open palm, from a tight crop around one palm. Only ever asked for while a menu is up — never mid-game.
-// The hand model loads on first use; IMAGE mode because every crop is a different patch of the frame.
+// IMAGE mode because every crop is a different patch of the frame. The fist worker builds the model as soon as it starts.
+let handsMade: Promise<void> | undefined;
+async function makeHands() {
+  hands = await gpuThenCpu((delegate) => HandLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: `${origin}/models/hand_landmarker.task`, delegate }, runningMode: 'IMAGE', numHands: 1,
+    minHandDetectionConfidence: 0.3, minHandPresenceConfidence: 0.3,
+    ...(delegate === 'GPU' ? { canvas: new OffscreenCanvas(1, 1) } : {}),
+  })).then((made) => made.v, () => null);
+  if (!handsTold) { handsTold = true; boot(hands ? 'hand' : 'hand failed'); }
+}
 async function readHand(crop: ImageBitmap) {
-  if (hands === undefined)
-    hands = await gpuThenCpu((delegate) => HandLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: `${origin}/models/hand_landmarker.task`, delegate }, runningMode: 'IMAGE', numHands: 1,
-      minHandDetectionConfidence: 0.3, minHandPresenceConfidence: 0.3,
-      ...(delegate === 'GPU' ? { canvas: new OffscreenCanvas(1, 1) } : {}),
-    })).then((made) => made.v, () => null);
-  if (hands !== undefined && !handsTold) { handsTold = true; boot(hands ? 'hand' : 'hand failed'); }
+  if (hands === undefined) await (handsMade ??= makeHands());
   const lm = hands?.detect(crop).landmarks[0];
   crop.close();
   if (!lm) return postMessage({ type: 'hand', found: false });
@@ -155,10 +162,11 @@ async function pump(readable: ReadableStream<VideoFrame>) {
       const picture = cut as { bitmap: ImageBitmap; slots: number } | null; // (assigned inside the callback above)
       const stamp = probing ? await stampOf(frame) : undefined;
       (postMessage as (message: unknown, transfer: Transferable[]) => void)({ type: 'pose', seat: mine?.seat, landmarks, ts, arrived, ms, cutMs, stamp, aspect: frame.displayWidth / frame.displayHeight, cut: picture }, picture ? [picture.bitmap] : []);
-      if (gripRect) {
+      if (gripRect && !handBusy) {
         const [x, y, size] = gripRect, w = frame.displayWidth, h = frame.displayHeight, px = Math.round(size * w);
         const crop = await createImageBitmap(frame, Math.round(x * w), Math.round(y * h), px, px, { resizeWidth: 224, resizeHeight: 224, resizeQuality: 'medium' }).catch(() => null);
-        if (crop) await readHand(crop);
+        if (crop && handPort) { handBusy = true; handPort.postMessage({ bitmap: crop }, [crop]); } // the fist worker answers the page itself
+        else if (crop) await readHand(crop);
       }
     } catch (err) {
       // A browser that streams frames but cannot feed them to the model: say so once, and the page falls back to copies.
@@ -178,7 +186,7 @@ self.onmessage = async (e: MessageEvent) => {
     try {
       origin = m.origin; nPlayers = m.n; probing = !!m.probe;
       clockShift = performance.timeOrigin - m.timeOrigin;
-      fileset = await FilesetResolver.forVisionTasks(`${origin}/wasm`);
+      fileset = await loadFileset();
       boot('wasm');
       liteIsMain = String(m.model).includes('lite');
       const tryBoth = m.cpu ? <T,>(make: (delegate: 'GPU' | 'CPU') => Promise<T>) => make('CPU').then((v) => ({ v, delegate: 'CPU' })) : gpuThenCpu;
@@ -189,6 +197,10 @@ self.onmessage = async (e: MessageEvent) => {
       landmarker = made.v;
       gpu = made.delegate === 'GPU';
       boot('model');
+      // The first frame through a model builds its GPU programs, which takes longer than everything else here. Do it
+      // now, on a blank camera-sized picture, while the title is still up — not on the player's first real frame.
+      landmarker.detectForVideo(new ImageData(1280, 720), 0);
+      boot('warm');
       postMessage({ type: 'ready', delegate: made.delegate });
     } catch (err) {
       postMessage({ type: 'failed', why: String(err) });
@@ -207,6 +219,14 @@ self.onmessage = async (e: MessageEvent) => {
   else if (m.type === 'cut') { if (gpu && wantCut !== m.on) { wantCut = m.on; await landmarker?.setOptions({ outputSegmentationMasks: m.on }); } }
   else if (m.type === 'stream') void pump(m.readable);
   else if (m.type === 'grip') gripRect = m.rect;
+  else if (m.type === 'fists' && m.origin) {
+    // This worker reads fists only: load the hand model straight away, then take crops from the pose worker.
+    origin = m.origin;
+    fileset = await loadFileset();
+    const port = m.port as MessagePort;
+    port.onmessage = async (e) => { await readHand(e.data.bitmap); port.postMessage('done'); };
+    await (handsMade ??= makeHands());
+  } else if (m.type === 'fists') { handPort = m.port; handPort!.onmessage = () => { handBusy = false; }; }
   else if (m.type === 'frame' && landmarker) {
     const t0 = performance.now(), landmarks = landmarker.detectForVideo(m.bitmap, m.t).landmarks;
     m.bitmap.close();

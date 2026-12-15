@@ -38,7 +38,7 @@ await p.addInitScript(() => {
   AudioNode.prototype.connect = function (to, ...r) { if (to instanceof AudioDestinationNode) { window.heard ??= this.context.createMediaStreamDestination(); real.call(this, window.heard); } return real.call(this, to, ...r); };
 });
 const still = (name) => p.screenshot({ path: join(out, `${name}.png`) });
-const open = async () => { await p.goto(`${url}/${webcam ? '' : '?sim'}`); await p.click('button:has-text("Start")'); await p.waitForTimeout(webcam ? 4000 : 900); };
+const open = async () => { await p.goto(`${url}/${webcam ? '?probe' : '?sim'}`); await p.click('button:has-text("Start")'); await p.waitForTimeout(webcam ? 4000 : 900); };
 const brief = async (game) => {
   if (game === 'duel') { await p.click('button.card:has-text("Duel")'); await p.waitForTimeout(600); // the musician (player 2) picks what to practise, the runner (player 1) the pace
     await p.locator('.duel-set').nth(1).click(); await p.locator(`.sheet .opts button:has-text("${opt('skill', '3-note chords')}")`).first().click(); await p.click('.sheet button:has-text("Done")');

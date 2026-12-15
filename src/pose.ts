@@ -330,18 +330,48 @@ export function frameClock() {
 // worker, the page never touches a pixel: no copy, and no dependence on a main thread that is busy drawing the game.
 // Otherwise frames are copied out of the <video> as ImageBitmaps, one in the tracker and the newest waiting behind it.
 let worker: Worker | undefined;
-async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStreamTrack) {
-  if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return false;
-  const w = new Worker(new URL('./pose.worker.ts', import.meta.url));
-  const bootShift = performance.now(); // worker clock → page clock, near enough for steps that take seconds
+// Vite's dev server hands a worker its imports unbundled, which only a module worker can run; the build bundles it
+// into the classic worker MediaPipe's loader wants (see pose.worker.ts). So: module in dev, classic in the build.
+const makeWorker = () => import.meta.env.DEV ? new Worker(new URL('./pose.worker.ts', import.meta.url), { type: 'module' }) : new Worker(new URL('./pose.worker.ts', import.meta.url));
+// Getting the tracker going (its wasm, the model, the GPU) takes seconds, so it starts the moment the page opens —
+// while the title is up — not when Start is pressed. The camera is only asked for then; the tracker is waiting.
+let early: Promise<{ w: Worker; delegate: string | null }> | null = null;
+function spawnTracker(model: string) {
+  const w = makeWorker(), bootShift = performance.now(); // worker clock → page clock, near enough for steps that take seconds
   track.boot.worker = Math.round(bootShift);
   w.addEventListener('message', (e) => e.data.type === 'boot' && (track.boot[e.data.step] = Math.round(e.data.ms + bootShift)));
-  const ready = await new Promise<string | null>((resolve) => {
-    const giveUp = setTimeout(() => resolve(null), 25000);
-    w.onerror = () => resolve(null);
-    w.onmessage = (e) => (e.data.type === 'ready' || e.data.type === 'failed') && (clearTimeout(giveUp), resolve(e.data.type === 'ready' ? e.data.delegate : null));
+  return new Promise<{ w: Worker; delegate: string | null }>((resolve) => {
+    const giveUp = setTimeout(() => resolve({ w, delegate: null }), 25000);
+    w.onerror = () => resolve({ w, delegate: null });
+    w.onmessage = (e) => (e.data.type === 'ready' || e.data.type === 'failed') && (clearTimeout(giveUp), resolve({ w, delegate: e.data.type === 'ready' ? e.data.delegate : null }));
     w.postMessage({ type: 'init', origin: location.origin, timeOrigin: performance.timeOrigin, model, n: nPlayers, probe });
   });
+}
+const canWork = () => typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap !== 'undefined' && typeof Worker !== 'undefined';
+export function warmTracker() {
+  if (sim || early || landmarker || !canWork()) return;
+  early = spawnTracker(`/models/pose_landmarker_${tuning.model}.task`);
+}
+// The fist reader is a worker of its own: building its model takes seconds of the tracker's thread, and a menu must
+// never freeze the pointer while it does. The pose worker hands it palm crops directly, over a channel.
+let fists: Worker | null = null;
+function startFists(pose: Worker) {
+  if (fists) return;
+  const w = (fists = makeWorker()), { port1, port2 } = new MessageChannel(), bootShift = performance.now();
+  w.onmessage = (e) => e.data.type === 'hand' ? gripRead(e.data) : e.data.type === 'boot' && (track.boot[e.data.step] = Math.round(e.data.ms + bootShift));
+  w.postMessage({ type: 'fists', origin: location.origin, port: port1 }, [port1]);
+  pose.postMessage({ type: 'fists', port: port2 }, [port2]);
+}
+function gripRead(m: { found: boolean; curl: number }) {
+  grip.busy = false;
+  if (!m.found) return;
+  grip.seenAt = performance.now();
+  grip.curl = m.curl;
+  grip.closed = grip.closed ? m.curl < tuning.openAt : m.curl < tuning.fistAt; // hysteresis: no flicker at the boundary
+}
+async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStreamTrack) {
+  if (!canWork()) return false;
+  const { w, delegate: ready } = await (early ?? spawnTracker(model));
   if (!ready) return w.terminate(), false;
   worker = w;
   camTrack = cam;
@@ -358,15 +388,9 @@ async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStr
   w.onmessage = (e) => {
     const m = e.data;
     if (m.type === 'nostream') return void (copying = true, track.frames = 'copied');
-    if (m.type === 'hand') {
-      grip.busy = false;
-      if (!m.found) return;
-      grip.seenAt = performance.now();
-      grip.curl = m.curl;
-      grip.closed = grip.closed ? m.curl < tuning.openAt : m.curl < tuning.fistAt; // hysteresis: no flicker at the boundary
-      return;
-    }
+    if (m.type === 'hand') return gripRead(m);
     if (m.type !== 'pose') return;
+    startFists(w); // only once the tracker is running: building the hand model must not slow its first frames
     busy = false;
     if (waiting) { send(waiting); waiting = null; }
     const now = performance.now(), t = m.ts === undefined ? m.t : clock.time(m.ts, m.arrived);
@@ -431,7 +455,7 @@ function pairUp(on: boolean) {
   if (!on) return void partner?.postMessage({ type: 'idle', on: true });
   if (partner) return void partner.postMessage({ type: 'idle', on: false });
   if (!camTrack || typeof MediaStreamTrackProcessor !== 'function') return;
-  const w = (partner = new Worker(new URL('./pose.worker.ts', import.meta.url))), clock = frameClock();
+  const w = (partner = makeWorker()), clock = frameClock();
   let last = performance.now();
   w.onmessage = (e) => {
     const m = e.data;
@@ -470,7 +494,7 @@ async function askGrip(video: HTMLVideoElement, w: Worker) {
   grip.busy = true;
   const px = Math.round(rect[2] * vw);
   const bitmap = await createImageBitmap(video, Math.round(rect[0] * vw), Math.round(rect[1] * vh), px, px, { resizeWidth: 224, resizeHeight: 224, resizeQuality: 'medium' }).catch(() => null);
-  if (bitmap) w.postMessage({ type: 'hand', bitmap }, [bitmap]); else grip.busy = false;
+  if (bitmap) (fists ?? w).postMessage({ type: 'hand', bitmap }, [bitmap]); else grip.busy = false;
 }
 
 // Fallback: the original main-thread path, for browsers where the worker route is not available.

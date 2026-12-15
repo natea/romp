@@ -96,6 +96,7 @@ async function measure() {
   const now = () => p.evaluate(() => performance.now()), marks = {};
   await p.goto(`${url}/?probe`);
   await p.waitForSelector('button:has-text("Start")'); marks.startShown = await now();
+  await p.waitForTimeout(+opt('wait', 3000)); // a person reads the title for a moment before tapping Start
   await p.click('button:has-text("Start")'); marks.startPressed = await now();
   await p.waitForSelector('button.card', { timeout: 60000 }); marks.home = await now();
   await p.waitForFunction(() => window.__probe.readings.length > 0, null, { timeout: 30000 }); marks.firstReading = await p.evaluate(() => window.__probe.readings[0][1]);
@@ -189,12 +190,15 @@ function score(L, n, marks, data, info) {
     }
     away = { leftAfterMs: gone.map(Math.round), backAfterMs: back.map(Math.round), seenInEmptyRoom: ghosts };
   }
+  // The longest the tracker went quiet in its first 12 s: a frozen pointer on the home screen, the moment someone first stands there.
+  const r0 = data.readings[0]?.[1] ?? 0, early = data.readings.filter((r) => r[1] < r0 + 12000);
+  const stall = early.reduce((m, r, i) => (i ? Math.max(m, r[1] - early[i - 1][1]) : m), 0);
   return {
-    clip: `${process.argv[3]}-${variant}`, away, players: n, ...info, cameraFps: +fit.toFixed(1),
+    clip: `${process.argv[3]}-${variant}`, firstStallMs: Math.round(stall), load1: +execFileSync('sysctl', ['-n', 'vm.loadavg']).toString().split(' ')[1], away, players: n, ...info, cameraFps: +fit.toFixed(1),
     people, present, readings: { perSecond: rate, captureToReading: { p50: q(readingMs, 0.5), p90: q(readingMs, 0.9) } },
     frames: { p50: q(dts, 0.5), p95: q(dts, 0.95), worst: q(dts, 1), over50: dts.filter((d) => d > 50).length, count: dts.length },
     start: { worstFrameFirst4s: q(first, 1), over50: first.filter((d) => d > 50).length },
-    load: { startButton: Math.round(marks.startShown), cameraAndTracker: Math.round(marks.home - marks.startPressed), firstReading: Math.round(marks.firstReading - marks.startPressed), playToScene: Math.round(marks.scene - marks.play), playToDrawn: Math.round(marks.drawn - marks.play) },
+    load: { startButton: Math.round(marks.startShown), cameraAndTracker: Math.round(marks.home - marks.startPressed), firstReading: Math.round(marks.firstReading - marks.startPressed), openToFirstReading: Math.round(marks.firstReading), playToScene: Math.round(marks.scene - marks.play), playToDrawn: Math.round(marks.drawn - marks.play) },
   };
 }
 

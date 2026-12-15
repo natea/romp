@@ -2,7 +2,7 @@
 // Driven by hand, touch or keyboard. A tap or click during a game pauses it and offers the way home.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
-import { grip, perf, players, setPlayers, sim, startPose, track, tuning } from './pose.ts';
+import { grip, perf, players, setPlayers, sim, startPose, track, tuning, warmTracker } from './pose.ts';
 import { DAY_GOAL, load, save, summary, type Session } from './stats.ts';
 import { BADGES, CHALLENGE_XP, STAGES, badgesOf, bestScore, bestStars, dailyChallenges, levelOf, sessionXp, starGoals, starsFor, totalStars, unlockedStage, variantOf, xpOf } from './meta.ts';
 import { loadAudio } from './audio.ts';
@@ -13,6 +13,7 @@ import type { Mood } from './lobby.ts';
 import { PLAYER_COLORS, Shell, audio, effects, jingle, play, say, sfx, type Playable } from './stage.tsx';
 // The public demo includes two games, loaded on demand.
 const Slice = play(() => import('./games/slice.ts')), Run = play(() => import('./games/run.ts'));
+warmTracker(); // the tracker loads while the title is up, so Start only has to open the camera
 
 type GameMode = { id: string; name: string; blurb: string }; // id '' is the standard mode
 // `team`: the game knows how to be played by two as one team (a shared score); otherwise two players are always rivals.
