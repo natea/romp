@@ -200,6 +200,9 @@ export async function makeWorld({ scene, root, n, stage, trackX, view, horizon =
   };
   const carts = [cart('#2563eb', '#ef4444'), cart('#16a34a', '#facc15'), cart('#db2777', '#f97316')];
   const [hurdleMesh, barrierMesh] = [hurdle, barrier].map((p) => p.mesh()), lamp = glowLook('#fbbf24', 0.9);
+  // Obstacles are destroyed once passed; a shared mesh dies with its last user unless pinned, and the next cart drawn with it
+  // fails mid-frame. Pinned here, freed with the round (own).
+  for (const m of [hurdleMesh, barrierMesh, ...carts]) m.incRefCount();
   const build: Record<Kind, (group: Entity, lanes: number[]) => Entity[]> = {
     barrels: (g) => [node(g, hurdleMesh, look)],
     beam: (g) => { for (let k = 0; k < 6; k++) node(g, glowQuad, lamp, [-BX + 0.4 + k * ((BX * 2 - 0.8) / 5), 2.98, 0.3]).setLocalScale(0.55, 0.55, 1); return [node(g, barrierMesh, look)]; },
