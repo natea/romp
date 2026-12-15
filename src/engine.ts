@@ -79,7 +79,10 @@ const linear = (hex: string) => {
 
 // ---- things a round owns, freed when it ends -------------------------------------------------------------------------
 let owned: { destroy: () => void }[] = [];
-export const own = <T extends { destroy: () => void }>(thing: T) => (owned.push(thing), thing);
+// A round's mesh is shared by many things (every cart is one mesh): the engine frees a mesh as soon as the last thing
+// drawing it goes, and the next cart down the road would then draw a freed mesh and crash the frame. So the round holds
+// its own reference, and the mesh lives until the round ends.
+export const own = <T extends { destroy: () => void }>(thing: T) => (thing instanceof Mesh && thing.incRefCount(), owned.push(thing), thing);
 // Things made inside `keep` belong to nobody's round: the menus' world is built once and outlives every game.
 export const keep = <T,>(make: () => T): T => { const was = owned; owned = []; try { return make(); } finally { owned = was; } };
 
