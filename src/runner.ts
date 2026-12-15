@@ -3,13 +3,14 @@
 // A runner IS the player's body: where it is and how high it is comes straight from `pl` every frame, never eased away.
 import type { AnimTrack, Asset, ContainerResource, MeshInstance } from 'playcanvas';
 import { isAir, isLow, players, type Player } from './pose.ts';
-import { boundsOf, flat, glowLook, instanced, instantiate, node, shade, shapes, show, type Scene, type View } from './engine.ts';
+import { boundsOf, flat, glowAs, glowLook, instanced, instantiate, node, shade, shapes, show, type Scene, type View } from './engine.ts';
 import { PLAYER_COLORS, bursts as makeBursts, hitSound, hitStop, sfx, type Hud } from './kit.ts';
 
 export type Body = Pick<Player, 'present' | 'lift' | 'liftV' | 'steer'>;
 export type Hit = 'barrels' | 'beam' | 'crates';
 export const view: View = { position: [0, 4.4, 8.5], fov: 55, near: 0.1, far: 140, lookAt: [0, 1.6, -12] };
 const DEG = 180 / Math.PI;
+const easeFlip = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 // Who runs: a kid each, from Kenney's Mini Characters (CC0), with their own sprint, jump, fall, crouch and fall-over.
 // Player 1 wears blue and purple, player 2 green, and each runs on a ring of their own colour, so two runners never blur.
 const PEOPLE = ['/assets/people/character-female-c.glb', '/assets/people/character-male-a.glb'];
@@ -25,9 +26,9 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
 
   // A skinned model each, with its own animation state: sprint loops, the rest are poses it blends into in a few frames.
   const bubbleMesh = shapes.sphere(1.5, 16), bubbleLook = flat('#f472b6', { opacity: 0.25 }), ringMesh = shapes.ring(0.58, 0.8, 40);
-  const starMesh = shapes.quad(2, 2), starLook = glowLook('#fde047', 1);
+  const starMesh = shapes.quad(2, 2), starLook = glowLook('#fde047', 1), flashLook = glowLook('#fff7c2', 1);
   const runners = kids.map(({ entity: model, asset }, p) => {
-    const holder = node(scene.root), body = node(holder), meshes = (model.findComponents('render') as unknown as { meshInstances: MeshInstance[] }[]).flatMap((r) => r.meshInstances);
+    const holder = node(scene.root), turn = node(holder, undefined, undefined, [0, TALL / 2, 0]), body = node(turn, undefined, undefined, [0, -TALL / 2, 0]), meshes = (model.findComponents('render') as unknown as { meshInstances: MeshInstance[] }[]).flatMap((r) => r.meshInstances);
     const box = boundsOf(model), k = TALL / (box.halfExtents.y * 2);
     model.setLocalScale(k, k, k);
     model.setLocalPosition(0, -(box.center.y - box.halfExtents.y) * k, 0);
@@ -45,11 +46,12 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     ring.setLocalEulerAngles(-90, 0, 0);
     // Dizzy stars, for a moment after a crash.
     const stars = [0, 1, 2].map(() => { const e = node(holder, starMesh, starLook); e.enabled = false; return e; });
+    const glow = node(holder, starMesh, flashLook, [0, 1.0, -0.3]); glow.enabled = false;
     const bubble = node(holder, bubbleMesh, bubbleLook, [0, 1.1, 0]), shadow = node(scene.root, dark.mesh, dark.look, [0, 0.04, 0]);
-    return { holder, body, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0 };
+    return { holder, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, airTime: 0, stride: 0, flash: 0 };
   });
   const look = { x: 0, y: 0 }, at = (p: number) => trackX(p) + runners[p].x;
-  let step = 0, shake = 0;
+  let step = 0, shake = 0, kick = 0;
 
   return {
     runners,
@@ -71,11 +73,20 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       if (R.was > 0.35 && up < 0.05 && t >= 0 && pl.present) { R.squash = Math.min(1, R.was / 1.6); bursts.burst(at(p), 0.1, 0.2, '#e7e5e4', 14, 4); sfx('impactSoft_heavy', { vol: 0.25 + R.squash * 0.3 }); }
       if (R.was < 0.05 && up > 0.05) R.stretch = 1;
       R.was = up;
+      // A big jump becomes a somersault: the longer you stay up, the further round you go, and you always land on your feet.
+      R.airTime = up > 0.05 ? R.airTime + dt : 0;
+      if (R.airTime > 0.12 && up > 0.9 && !R.flipping && R.knock === 0) R.flipping = true;
+      if (R.flipping) { R.flip = Math.min(1, R.flip + dt * 2.6); if (R.flip >= 1 || up < 0.05) { R.flipping = false; R.flip = 0; } }
+      // Little puffs of dust from the feet at every stride, so the road feels like ground and the speed shows.
+      if (up < 0.05 && R.now === 'sprint' && pl.present && t >= 0 && (R.stride -= dt) < 0) { R.stride = 0.25 * 13 / Math.max(8, speed); bursts.burst(at(p) + (Math.random() - 0.5) * 0.3, 0.05, 0.4, '#d6d3d1', 2, 1.4); }
+      R.flash = Math.max(0, R.flash - dt * 4);
+      if (show(R.glow, R.flash > 0.02)) { const k = 0.6 + (1 - R.flash) * 1.4; R.glow.setLocalScale(k, k, 1); glowAs(R.glow, '#fff7c2', R.flash); }
       R.squash = Math.max(0, R.squash - dt * 5); R.stretch = Math.max(0, R.stretch - dt * 4);
       // Leaning into the turn: the whole kid banks toward where they are going, and turns their head a little that way.
       const bank = Math.max(-0.32, Math.min(0.32, -vx * 0.03)) - pl.steer * 0.1;
       R.knock = Math.max(0, R.knock - dt * 2.2); R.spin += dt * 9;
       const wobble = R.knock > 0 ? Math.sin(t * 34) * 0.25 * R.knock : 0;
+      R.turn.setLocalEulerAngles(-easeFlip(R.flip) * 360, 0, 0); // about the middle of the body, not the feet
       R.holder.setLocalEulerAngles(-R.knock * 35, Math.max(-25, Math.min(25, -vx * 2.2)), (bank + wobble) * DEG);
       show(R.bubble, shield);
       for (const [i, s] of R.stars.entries()) { if (show(s, R.knock > 0.05)) { const a = R.spin + (i * Math.PI * 2) / 3; s.setLocalPosition(Math.cos(a) * 0.6, TALL + 0.25 + Math.sin(a * 2) * 0.08, Math.sin(a) * 0.6); s.setLocalScale(R.knock * 0.32, R.knock * 0.32, 1); } }
@@ -99,9 +110,14 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       return Math.round(R.x / lane);
     },
     // ---- what run.ts tells us happened ----
-    coin(p: number, nth: number) { hitSound('pepSound', nth, 0.5); bursts.burst(at(p), 1.1, 0, '#fde047', 6, 4); },
+    coin(p: number, nth: number) { hitSound('pepSound', nth, 0.5); bursts.burst(at(p), 1.1, 0, '#fde047', 8, 5); runners[p].flash = Math.max(runners[p].flash, 0.55); },
     power(p: number) { bursts.burst(at(p), 1.3, 0, '#f472b6', 30, 8); },
-    clear(_p: number, combo: number) { hitSound('phaseJump', combo, 0.35); },
+    clear(p: number, combo: number) {
+      hitSound('phaseJump', combo, 0.35);
+      const word = combo >= 10 ? 'Unstoppable!' : combo >= 6 ? 'Awesome!' : combo >= 3 ? 'Great!' : 'Nice!';
+      hud.pop(at(p), TALL + 0.9, combo >= 3 ? `${word} ×${combo}` : word, '#fde047');
+      bursts.burst(at(p), 1.2, 0, PLAYER_COLORS[p], 10 + Math.min(20, combo * 2), 6); runners[p].flash = 0.8; kick = Math.min(1, 0.4 + combo * 0.06);
+    },
     saved(p: number) { sfx('impactGlass_heavy'); bursts.burst(at(p), 1.2, 0, '#f472b6', 40, 10); },
     crash(p: number, kind: Hit) {
       hurt[p] = 0.5; runners[p].knock = 1; shake = 1;
@@ -112,14 +128,15 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     after(dt: number, o: { move: number; speed: number; dist: number; rush: number }) {
       const { move, speed, dist, rush } = o;
       if ((step -= dt) < 0) { step = 3.4 / speed; sfx('footstep_concrete', { vol: 0.25 }); }
-      wind.forEach((w, i) => { if ((w.z += move * 2.2) > 9) { w.z = far * (0.4 + 0.6 * Math.random()); w.x = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 8); w.y = 0.6 + Math.random() * 6; } air.place(i, w.x, w.y, w.z, 1 + rush * 3); air.fade(i, Math.max(0, rush - 0.25) * 0.3); });
+      wind.forEach((w, i) => { if ((w.z += move * 2.2) > 9) { w.z = far * (0.4 + 0.6 * Math.random()); w.x = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 8); w.y = 0.6 + Math.random() * 6; } air.place(i, w.x, w.y, w.z, 1 + rush * 3); air.fade(i, (0.12 + rush * 0.6) * 0.35); });
       air.commit();
       // The camera runs with you: it leans into your lean, sinks a little in a slide, and the view widens as the pace picks up.
-      const lead = players[0], sway = n === 1 ? lead.steer * 0.9 : 0, cam = scene.camera;
-      look.x += (sway - look.x) * Math.min(1, dt * 5); look.y += ((isLow(lead) && n === 1 ? -0.5 : 0) - look.y) * Math.min(1, dt * 6);
+      const lead = players[0], sway = n === 1 ? runners[0].x / lane * 0.9 : 0, rise = n === 1 ? Math.min(1.2, runners[0].was * 0.35) : 0, cam = scene.camera;
+      look.x += (sway - look.x) * Math.min(1, dt * 5); look.y += ((isLow(lead) && n === 1 ? -0.5 : rise) - look.y) * Math.min(1, dt * 6);
       shake = Math.max(0, shake - dt * 3); const jolt = shake * shake * 0.35;
-      cam.setPosition(look.x * 0.8 + (Math.random() - 0.5) * jolt, 4.4 + look.y + Math.sin(dist * 0.9) * 0.035 + (Math.random() - 0.5) * jolt, 8.5); cam.lookAt(look.x * 1.6, 1.6 + look.y * 0.5, -12); cam.rotateLocal(0, 0, -look.x * 2.2);
-      cam.camera!.fov = 55 + Math.min(9, rush * 9);
+      cam.setPosition(look.x * 0.8 + (Math.random() - 0.5) * jolt, 4.4 + look.y + Math.sin(dist * 0.9) * 0.035 + (Math.random() - 0.5) * jolt, 8.5); cam.lookAt(look.x * 1.6, 1.6 + look.y * 0.5, -12); cam.rotateLocal(0, 0, -look.x * 4);
+      kick = Math.max(0, kick - dt * 2.5);
+      cam.camera!.fov = 55 + Math.min(9, rush * 9) + kick * kick * 5;
       bursts.update(dt);
     },
   };
