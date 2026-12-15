@@ -317,12 +317,13 @@ body:not(.live) .demo { background: linear-gradient(140deg, var(--a, #3da5ff), v
 .halves div { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; width: 26rem; } .halves b { font-size: 3rem; color: var(--tone); } .halves .score { font-size: 7rem; line-height: 1; }
 
 /* Results: the winner dances on the podium; the numbers are big; the next round is one press away. */
-.finish { align-items: stretch; }
+.finish { align-items: stretch; overflow: hidden; }
+.tallies { min-height: 0; } .tally .news { display: flex; gap: 0.8rem; flex-wrap: wrap; justify-content: center; }
 .finish .title-chip { align-self: flex-start; font-size: 1.9rem; }
 .tallies { flex: 1; display: flex; justify-content: flex-end; padding-right: 6rem; }
 .tally { width: 40rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.7rem; text-align: center; }
-.tally .score { font-size: 12rem; line-height: 1; -webkit-text-stroke-width: 0.8rem; text-shadow: 0 0.7rem 0 var(--ink-dark); }
-.tally .bigstars { font-size: 7rem; gap: 1rem; } .tally .bigstars span { color: rgba(27, 17, 69, 0.5); paint-order: stroke fill; -webkit-text-stroke: 0.35rem var(--ink-dark); }
+.tally .score { font-size: 10rem; line-height: 1; -webkit-text-stroke-width: 0.8rem; text-shadow: 0 0.7rem 0 var(--ink-dark); }
+.tally .bigstars { font-size: 6rem; gap: 1rem; } .tally .bigstars span { color: rgba(27, 17, 69, 0.5); paint-order: stroke fill; -webkit-text-stroke: 0.35rem var(--ink-dark); }
 .tally .bigstars span.on { color: #ffd93d; text-shadow: 0 0 2rem rgba(255, 225, 77, 0.8), 0 0.35rem 0 var(--ink-dark); }
 .tally .toast { font-size: 1.9rem; padding: 0.4rem 1.4rem; border: 0.25rem solid var(--ink-dark); animation-delay: calc(var(--i) * 250ms + 1300ms); }
 .tally .dim { color: #fff; font-size: 1.35rem; background: rgba(27, 17, 69, 0.6); border-radius: 1rem; padding: 0.15rem 0.9rem; }

@@ -605,8 +605,8 @@ function App() {
               <p className="loud score num"><CountUp to={score} /></p>
               <div className="bigstars">{[0, 1, 2].map((k) => <span key={k} className={k < r.stars ? 'on' : ''} style={vars({ '--i': k })}>★</span>)}</div>
               {r.stars < 3 && !duel && <p className="loud small num">{goals[r.stars] - score} more for {r.stars + 1} ★</p>}
-              {news.slice(0, 3).map((t, k) => <p key={t} className="toast gold" style={vars({ '--i': k })}>{t}</p>)}
-              <p className="dim num">+{r.xp} XP{screen.notes[i]?.length ? ` · ${screen.notes[i].join(' · ')}` : ''}</p>
+              {news.length > 0 && <div className="news">{news.slice(0, 2).map((t, k) => <p key={t} className="toast gold" style={vars({ '--i': k })}>{t}</p>)}</div>}
+              <p className="dim num">+{r.xp} XP{screen.notes[i]?.length ? ` · ${screen.notes[i][0]}` : ''}</p>
             </div>
           );
         };
