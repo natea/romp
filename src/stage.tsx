@@ -50,7 +50,7 @@ function Stage({ n, stage, mode, team, best, duel, onEnd, load }: GameProps & { 
       if (lastBig && lastBig !== el) lastBig.getAnimations().forEach((a) => a.cancel());
       lastBig = el; el.style.left = `${Math.min(76, Math.max(24, at[0] * 100))}%`; el.style.top = `${Math.min(80, Math.max(26, at[1] * 100))}%`;
       const tilt = (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 5);
-      el.animate([{ opacity: 0, transform: `translate(-50%, -50%) rotate(${tilt * 2}deg) scale(2.2)` }, { opacity: 1, transform: `translate(-50%, -60%) rotate(${tilt}deg) scale(0.92)`, offset: 0.12 }, { opacity: 1, transform: `translate(-50%, -60%) rotate(${tilt}deg) scale(1.05)`, offset: 0.2 }, { opacity: 1, transform: `translate(-50%, -75%) rotate(${tilt}deg) scale(1)`, offset: 0.8 }, { opacity: 0, transform: `translate(-50%, -110%) rotate(${tilt}deg) scale(1.1)` }], { duration: 1200, easing: 'ease-out' });
+      el.animate([{ opacity: 0, transform: `translate(-50%, -50%) rotate(${tilt * 2}deg) scale(2.2)` }, { opacity: 1, transform: `translate(-50%, -60%) rotate(${tilt}deg) scale(0.92)`, offset: 0.12 }, { opacity: 1, transform: `translate(-50%, -60%) rotate(${tilt}deg) scale(1.05)`, offset: 0.2 }, { opacity: 1, transform: `translate(-50%, -75%) rotate(${tilt}deg) scale(1)`, offset: 0.88 }, { opacity: 0, transform: `translate(-50%, -110%) rotate(${tilt}deg) scale(1.1)` }], { duration: 1200, easing: 'ease-out' });
     };
     const chord: Hud['chord'] = (state, symbol, note, left) => {
       const card = els.current.chord!, was = card.dataset.state;

@@ -221,7 +221,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
       }
       const points = (pc.kind === 'star' ? 5 : 1) * (storm ? 2 : 1) + (crit ? 1 : 0) + Math.floor(++g.combo[p] / 5);
       award(p, points);
-      if (g.combo[p] % 10 === 0) { word(3, pc.x, pc.y + 1.2, `${g.combo[p]} in a row!`, '#a3e635', 2, t); hud.shake(0.5); }
+      if (g.combo[p] % 10 === 0) { word(3, pc.x, pc.y + 1.2, `${g.combo[p]} in a row!`, '#b8ff3c', 2, t); hud.shake(0.5); }
       g.cut[p]++; g.bestCombo[p] = Math.max(g.bestCombo[p], g.combo[p]); g.assist[p] = Math.max(0, g.assist[p] - 0.04);
       hitSound(pc.kind === 'star' ? 'powerUp' : crit ? 'impactPunch_heavy' : 'impactSoft_heavy', g.combo[p], crit ? 0.9 : 0.7);
       // (No hit-stop on ordinary cuts or criticals: a fast player lands several a second, and the game stuttered.
