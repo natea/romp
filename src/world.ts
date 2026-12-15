@@ -124,7 +124,7 @@ function bunting(pt: Paint, x: number, y: number, z: number, sag: number) {
 function gate(pt: Paint, x: number, tall: number, col: RGB) {
   for (const s of [-1, 1]) { pt.box(s * x, 0, 0, 0.9, tall, 0.9, col, 0.3); pt.box(s * x, tall, 0, 1.2, 0.5, 1.2, mix(col, [1, 1, 1], 0.4), 0); pt.box(s * x, 0, 0, 1.3, 0.7, 1.3, mix(col, [0, 0, 0], 0.4), 0); }
   pt.box(0, tall - 1.1, 0, 2 * x + 0.9, 0.8, 0.7, mix(col, [0, 0, 0], 0.15), 0.1);
-  pt.box(0, tall - 2.6, 0.1, x * 1.1, 1.3, 0.25, hex('#fef3c7'), 0.05);
+  for (let k = 0; k < 7; k++) pt.box(-x * 0.55 + (k + 0.5) * (x * 1.1 / 7), tall - 2.6, 0.1, x * 1.1 / 7 + 0.002, 1.3 - (k % 2) * 0.25, 0.25, hex(BUNTING[k % BUNTING.length]), 0.05); // a banner of coloured stripes
   bunting(pt, x, tall - 1.2, 0.5, 1.4);
 }
 
@@ -147,23 +147,41 @@ export async function makeWorld({ scene, root, n, stage, trackX, view, horizon =
   const heaven = sky(scene, night, horizon, view), earth = ground(scene, { tracks, lane: LANE, city: night, fog: haze, fogFrom: 45, fogTo: 105, size: [220, -FAR + 70], z: FAR / 2 - 8 });
 
   // Models: every instance is a clone of one fitted original.
-  const [barrel, crate, coin, star, heart, trees, bushes, farTrees] = await Promise.all([
-    fitted(A + 'barrel.glb', 1.35, true), fitted(A + 'crate-strong.glb', 1.6, true), fitted(A + 'coin-gold.glb', 0.8), fitted(A + 'star.glb', 1.2), fitted(A + 'heart.glb', 1.2),
+  const [coin, star, heart, trees, bushes, farTrees] = await Promise.all([
+    fitted(A + 'coin-gold.glb', 0.95), fitted(A + 'star.glb', 1.2), fitted(A + 'heart.glb', 1.2),
     Promise.all([[N + 'tree_oak.glb', 9], [N + 'tree_fat.glb', 8], [N + 'tree_detailed.glb', 9.5], [N + 'tree_pineTallA.glb', 11], [A + 'tree.glb', 7]].map(([u, s]) => fitted(u as string, s as number, true))),
     Promise.all([[N + 'plant_bushLarge.glb', 2.6], [N + 'flower_redA.glb', 1.1], [N + 'mushroom_redGroup.glb', 1.2], [N + 'plant_bush.glb', 1.8], [N + 'flower_yellowA.glb', 1.1], [N + 'rock_largeA.glb', 2], [N + 'log_stack.glb', 2]].map(([u, s]) => fitted(u as string, s as number, true))),
     Promise.all((night ? [C + 'low-detail-building-a.glb', C + 'low-detail-building-c.glb', C + 'low-detail-building-e.glb', C + 'low-detail-building-wide-a.glb'] : [N + 'tree_oak.glb', N + 'tree_fat.glb', N + 'tree_detailed.glb', N + 'tree_pineTallA.glb']).map((u, i) => fitted(u, night ? 15 + i * 3 : 10 + i * 1.5, true))),
   ]);
 
-  const dark = shade(), gold = glowLook('#fde047', 0.75), glowQuad = shapes.quad(2, 2);
+  // Coins shine a little from inside, so they read as gold even in shade.
+  for (const r of coin.findComponents('render') as unknown as { meshInstances: { material: StandardMaterial }[] }[]) for (const mi of r.meshInstances) { const m = own(mi.material.clone() as StandardMaterial); m.emissive = color('#f59e0b'); m.emissiveIntensity = 0.55; m.update(); mi.material = m; }
+  const look = painted(), dark = shade(), gold = glowLook('#fde047', 0.75), glowQuad = shapes.quad(2, 2);
   const glow = (hex: string) => lit(hex, { emissive: hex, glow: 1.5 });
   // Built once and shared by every beam and magnet that ever spawns — nothing is allocated on the GPU mid-run.
-  const barMesh = shapes.box(LANE * 3.4, 0.5, 0.5), postMesh = shapes.box(0.3, 2.7, 0.3), ringMesh = shapes.arch(0.5, 0.16);
-  const barLook = glow('#22d3ee'), postLook = lit('#52525b'), ringLook = glow('#ef4444');
+  const ringMesh = shapes.arch(0.5, 0.16), ringLook = glow('#ef4444');
   const put = (group: Entity, template: Entity, x: number, y: number, z: number) => { const e = template.clone() as Entity; e.setLocalPosition(x, y, z); group.addChild(e); return e; };
+  // The three obstacles, painted in code: each one says what to do by its shape and stands out against the road in
+  // warning colours. Jump: a knee-high striped hurdle across the road. Duck: a heavy striped barrier on two pylons,
+  // lamps along it. Change lane: a tall striped roadblock per lane, with a lamp on top.
+  const W3 = LANE * 3.4, RED = hex('#e11d48'), WHITE = hex('#f8fafc'), YEL = hex('#facc15'), INK = hex('#1e1b4b');
+  const bands = (pt: Paint, x0: number, x1: number, y: number, h: number, d: number, n: number, a: RGB, b2: RGB) => { for (let k = 0; k < n; k++) pt.box(x0 + (k + 0.5) * ((x1 - x0) / n), y, 0, (x1 - x0) / n + 0.002, h, d, k % 2 ? b2 : a, 0.08); };
+  const hurdle = new Paint();
+  bands(hurdle, -W3 / 2, W3 / 2, 0.45, 0.62, 0.22, 11, RED, WHITE);
+  for (const x of [-W3 / 2 + 0.2, -LANE / 2 - 0.05, LANE / 2 + 0.05, W3 / 2 - 0.2]) { hurdle.box(x, 0, 0.18, 0.16, 0.5, 0.16, INK, 0.2); hurdle.box(x, 0, -0.18, 0.16, 0.5, 0.16, INK, 0.2); hurdle.box(x, 0, 0, 0.5, 0.08, 0.7, INK, 0); }
+  const barrier = new Paint(), BX = LANE * 1.75;
+  bands(barrier, -BX, BX, 2.05, 0.85, 0.35, 13, YEL, INK);
+  barrier.box(0, 2.9, 0, BX * 2 + 0.2, 0.14, 0.45, WHITE, 0);
+  for (const s of [-1, 1]) { barrier.box(s * (BX + 0.35), 0, 0, 0.6, 3.3, 0.6, RED, 0.35); for (let k = 0; k < 3; k++) barrier.box(s * (BX + 0.35), 0.5 + k * 1.0, 0, 0.64, 0.35, 0.64, WHITE, 0); barrier.box(s * (BX + 0.35), 0, 0, 1.0, 0.25, 1.0, INK, 0); }
+  const block = new Paint();
+  block.box(0, 0, 0, 1.45, 0.35, 1.2, INK, 0);
+  for (let k = 0; k < 4; k++) block.box(0, 0.35 + k * 0.62, 0, 1.4, 0.62, 1.1, k % 2 ? WHITE : hex('#f97316'), 0.15);
+  block.box(0, 2.83, 0, 1.5, 0.12, 1.2, INK, 0); block.box(0, 2.95, 0, 0.3, 0.3, 0.3, hex('#fbbf24'), 0, hex('#fde68a'));
+  const [hurdleMesh, barrierMesh, blockMesh] = [hurdle, barrier, block].map((p) => p.mesh()), lamp = glowLook('#fbbf24', 0.9);
   const build: Record<Kind, (group: Entity, lanes: number[]) => Entity[]> = {
-    barrels: (g) => { node(g, dark.mesh, dark.look, [0, 0.03, 0]).setLocalScale(LANE * 3.4, 1, 1.9); return [-1, 0, 1].map((l) => put(g, barrel, l * LANE, 0, 0)); },
-    beam: (g) => [node(g, barMesh, barLook, [0, 2.45, 0]), ...[-1, 1].map((s) => node(g, postMesh, postLook, [s * LANE * 1.7, 1.35, 0]))],
-    crates: (g, lanes) => lanes.flatMap((l) => { node(g, dark.mesh, dark.look, [l * LANE, 0.03, 0]).setLocalScale(2.3, 1, 2.3); return [0, 1.6].map((y) => put(g, crate, l * LANE, y, 0)); }),
+    barrels: (g) => [node(g, hurdleMesh, look)],
+    beam: (g) => { for (let k = 0; k < 6; k++) node(g, glowQuad, lamp, [-BX + 0.4 + k * ((BX * 2 - 0.8) / 5), 2.98, 0.3]).setLocalScale(0.55, 0.55, 1); return [node(g, barrierMesh, look)]; },
+    crates: (g, lanes) => lanes.map((l) => { node(g, glowQuad, lamp, [l * LANE, 3.1, 0.25]).setLocalScale(0.9, 0.9, 1); return node(g, blockMesh, look, [l * LANE, 0, 0]); }),
     coins: (g, lanes) => Array.from({ length: 5 }, (_, k) => { const c = put(g, coin, lanes[0] * LANE, 1.1, -k * 1.7); node(c, glowQuad, gold, [0, 0, -0.1]).setLocalScale(0.9, 0.9, 1); return c; }),
     magnet: (g, lanes) => [node(g, ringMesh, ringLook, [lanes[0] * LANE, 1.3, 0])],
     shield: (g, lanes) => { node(g, glowQuad, gold, [lanes[0] * LANE, 1.3, -0.2]).setLocalScale(1.7, 1.7, 1); return [put(g, heart, lanes[0] * LANE, 1.3, 0)]; },
@@ -174,7 +192,7 @@ export async function makeWorld({ scene, root, n, stage, trackX, view, horizon =
   (Object.keys(build) as Kind[]).forEach((kind) => { const g = node(root); build[kind](g, [0]); g.enabled = false; });
 
   // ---- the route ----
-  const edge = (n === 1 ? 0 : 4.2) + LANE * 1.65 + 0.45, look = painted(), rnd = (a: number, b: number) => a + Math.random() * (b - a);
+  const edge = (n === 1 ? 0 : 4.2) + LANE * 1.65 + 0.45, rnd = (a: number, b: number) => a + Math.random() * (b - a);
   const pieces: Piece[] = [], make = (place: Place, e: Entity) => { e.enabled = false; root.addChild(e); pieces.push({ e, place, z: 0, busy: false }); };
   const SLOTS = Math.ceil((12 - FAR + 24) / SEG) + 1; // enough pieces to fill the whole view with one place
   for (let k = 0; k < SLOTS; k++) {
