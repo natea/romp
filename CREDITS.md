@@ -10,6 +10,7 @@ Everything under `public/assets/` is **CC0 (public domain)** — no attribution 
 | `sfx/` impacts, interface, digital | Kenney — Impact Sounds, Interface Sounds, Digital Audio | CC0 |
 | `voice/` announcer | [Kenney — Voiceover Pack](https://kenney.nl/assets/voiceover-pack) (Female) | CC0 |
 | `jingles/` | [Kenney — Music Jingles](https://kenney.nl/assets/music-jingles) | CC0 |
+| `people/` the runners (sprint, jump, fall, crouch) | [Kenney — Mini Characters](https://kenney.nl/assets/mini-characters) | CC0 |
 | `robot.glb` (RobotExpressive) | Tomás Laulhé, modified by Don McCurdy — via the three.js examples | CC0 |
 
 | `public/fonts/fredoka.woff2` | [Fredoka](https://fonts.google.com/specimen/Fredoka) — Milena Brandão, Hafontia | SIL Open Font Licence 1.1 |
