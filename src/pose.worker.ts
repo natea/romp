@@ -209,10 +209,13 @@ self.onmessage = async (e: MessageEvent) => {
   else if (m.type === 'half') {
     if (m.seat < 0) { half = null; return; }
     if (liteIsMain) { side = landmarker; await landmarker?.setOptions({ numPoses: 1 }); }
-    else side ??= (await gpuThenCpu((delegate) => PoseLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: `${origin}/models/pose_landmarker_lite.task`, delegate }, runningMode: 'VIDEO', numPoses: 1,
-      ...(delegate === 'GPU' ? { canvas: new OffscreenCanvas(1, 1) } : {}),
-    }))).v;
+    else if (!side) {
+      const made = await gpuThenCpu((delegate) => PoseLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: `${origin}/models/pose_landmarker_lite.task`, delegate }, runningMode: 'VIDEO', numPoses: 1,
+        ...(delegate === 'GPU' ? { canvas: new OffscreenCanvas(1, 1) } : {}),
+      }));
+      side = made.v; boot(`side ${made.delegate}`);
+    }
     half = { seat: m.seat, x0: m.x0, w: m.w };
   } else if (m.type === 'idle') idle = m.on;
   else if (m.type === 'relook') relook = true;

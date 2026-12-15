@@ -22,6 +22,13 @@
       "about": "Side reaches (a deep sideways bend, the shoulders tip and drop) and knee crunches, standing in one place: no squats and no jumps, so every jump or duck the game shows is false.",
       "moves": [{ "squats": [], "jumps": [] }]
     },
-    "dim": { "src": "https://www.youtube.com/watch?v=kqmQZZnSJwQ 5-40s", "fps": 30, "frames": 1050, "people": 4, "moves": [] }
+    "stars": {
+      "src": "local .gauntlet/refs/people/stars.mp4, 30 s (a workout video: jumping jacks and star jumps; where it was downloaded from was not recorded)", "fps": 25, "frames": 750, "people": 1,
+      "about": "Jumping jacks (arms overhead: the shoulders ride up) and a star jump every 48 frames, each after a little dip. Labelled: the star jumps [take-off, landing]. Any other jump the game shows (in a jumping jack) counts as false. The dips are not labelled and ducks are not scored.",
+      "moves": [{ "ignore": ["ducks"], "jumps": [[68, 78], [116, 126], [164, 172], [212, 220], [260, 268], [308, 316], [356, 364], [404, 412], [452, 460], [500, 508], [548, 556], [596, 604], [644, 652], [692, 700]] }]
+    },
+    "dim": { "src": "https://www.youtube.com/watch?v=kqmQZZnSJwQ 5-40s", "fps": 30, "frames": 1050, "people": 4,
+      "about": "A real living room at night: four teenagers dancing side by side, a lamp in the frame, others sitting behind, legs cut off at the bottom. Nobody jumps or squats on purpose; scored as every jump and duck being false, plus whether the game keeps one dancer. The camera is handheld and pans and tilts, which a TV camera never does, so the false moves here are partly the camera's.",
+      "moves": [{ "squats": [], "jumps": [] }, { "squats": [], "jumps": [] }] }
   }
 }

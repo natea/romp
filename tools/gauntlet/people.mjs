@@ -224,7 +224,7 @@ function score(L, n, marks, data, info) {
       }
       const extra = (k) => list.filter(([t, s]) => s === k && !used.has(t) && t > t0 + 300 && t < t1 && !seam(t) && !want.some((w) => w.kind === k && t >= w.from - 400 && t <= w.until + 600)).length;
       const out = {};
-      for (const k of ['Jump', 'Sitting']) out[k === 'Jump' ? 'jumps' : 'ducks'] = { caught: `${res[k].caught}/${res[k].asked}`, false: extra(k), ms: { p50: q(res[k].ms, 0.5), p90: q(res[k].ms, 0.9) } };
+      for (const k of ['Jump', 'Sitting']) if (!m.ignore?.includes(k === 'Jump' ? 'jumps' : 'ducks')) out[k === 'Jump' ? 'jumps' : 'ducks'] = { caught: `${res[k].caught}/${res[k].asked}`, false: extra(k), ms: { p50: q(res[k].ms, 0.5), p90: q(res[k].ms, 0.9) } };
       return out;
     };
     const mine = data.readings.filter((r) => r[0] > t0 && (r[2] < 0 || r[2] === p) && r[4 + p][0] && inSpan(r[0]));
