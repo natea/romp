@@ -25,7 +25,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
   const STREAKS = 26, air = instanced(scene.root, shapes.quad(0.02, 1), STREAKS, 0.5), wind = Array.from({ length: STREAKS }, (_, i) => { air.paint(i, '#ffffff'); return { x: (i % 2 ? -1 : 1) * (4 + Math.random() * 8), y: 0.6 + Math.random() * 6, z: far * Math.random() }; });
 
   // A skinned model each, with its own animation state: sprint loops, the rest are poses it blends into in a few frames.
-  const bubbleMesh = shapes.sphere(1.5, 16), bubbleLook = flat('#f472b6', { opacity: 0.25 }), ringMesh = shapes.ring(0.58, 0.8, 40);
+  const bubbleMesh = shapes.sphere(1.5, 16), bubbleLook = flat('#fbcfe8', { opacity: 0.14 }), ringMesh = shapes.ring(0.58, 0.8, 40);
   const starMesh = shapes.quad(2, 2), starLook = glowLook('#fde047', 1), flashLook = glowLook('#fff7c2', 1);
   const runners = kids.map(({ entity: model, asset }, p) => {
     const holder = node(scene.root), turn = node(holder, undefined, undefined, [0, TALL / 2, 0]), body = node(turn, undefined, undefined, [0, -TALL / 2, 0]), meshes = (model.findComponents('render') as unknown as { meshInstances: MeshInstance[] }[]).flatMap((r) => r.meshInstances);
@@ -48,7 +48,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     const stars = [0, 1, 2].map(() => { const e = node(holder, starMesh, starLook); e.enabled = false; return e; });
     const glow = node(holder, starMesh, flashLook, [0, 1.0, -0.3]); glow.enabled = false;
     const bubble = node(holder, bubbleMesh, bubbleLook, [0, 1.1, 0]), shadow = node(scene.root, dark.mesh, dark.look, [0, 0.04, 0]);
-    return { holder, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, airTime: 0, stride: 0, flash: 0 };
+    return { holder, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, bob: 0, airTime: 0, stride: 0, flash: 0 };
   });
   const look = { x: 0, y: 0 }, at = (p: number) => trackX(p) + runners[p].x;
   let step = 0, shake = 0, kick = 0;
@@ -86,7 +86,11 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       const bank = Math.max(-0.32, Math.min(0.32, -vx * 0.03)) - pl.steer * 0.1;
       R.knock = Math.max(0, R.knock - dt * 2.2); R.spin += dt * 9;
       const wobble = R.knock > 0 ? Math.sin(t * 34) * 0.25 * R.knock : 0;
-      R.turn.setLocalEulerAngles(-easeFlip(R.flip) * 360, 0, 0); // about the middle of the body, not the feet
+      // A sprinter leans into the run and rolls their shoulders with each stride; it all rides on top of where the body is.
+      const running = R.now === 'sprint' && up < 0.05, pace = Math.min(1, speed / 20), stride = (t * speed) / 1.6;
+      R.bob += ((running ? 1 : 0) - R.bob) * Math.min(1, dt * 10);
+      R.turn.setLocalEulerAngles(-easeFlip(R.flip) * 360 + R.bob * (8 + 8 * pace), 0, R.bob * Math.sin(stride * Math.PI) * 5); // about the middle of the body, not the feet
+      R.turn.setLocalPosition(0, TALL / 2 + R.bob * Math.abs(Math.sin(stride * Math.PI)) * 0.1, 0);
       R.holder.setLocalEulerAngles(-R.knock * 35, Math.max(-25, Math.min(25, -vx * 2.2)), (bank + wobble) * DEG);
       show(R.bubble, shield);
       for (const [i, s] of R.stars.entries()) { if (show(s, R.knock > 0.05)) { const a = R.spin + (i * Math.PI * 2) / 3; s.setLocalPosition(Math.cos(a) * 0.6, TALL + 0.25 + Math.sin(a * 2) * 0.08, Math.sin(a) * 0.6); s.setLocalScale(R.knock * 0.32, R.knock * 0.32, 1); } }
@@ -112,7 +116,13 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     // ---- what run.ts tells us happened ----
     coin(p: number, nth: number) { hitSound('pepSound', nth, 0.5); bursts.burst(at(p), 1.1, 0, '#fde047', 8, 5); runners[p].flash = Math.max(runners[p].flash, 0.55); },
     power(p: number) { bursts.burst(at(p), 1.3, 0, '#f472b6', 30, 8); },
-    clear(p: number, combo: number) {
+    clear(p: number, combo: number, kind: Hit, lanes: number[]) {
+      // The thing you beat answers too, right where it is as it flies past: dust kicked off the barrel tops under your
+      // feet, sparks off the beam over your head, a gust off the side of the crates you slipped past.
+      const x = trackX(p);
+      if (kind === 'barrels') for (const l of [-1, 0, 1]) bursts.burst(x + l * lane, 1.3, 0.4, '#fbbf24', 7, 4);
+      else if (kind === 'beam') for (let k = -2; k <= 2; k++) bursts.burst(x + k * lane * 0.8, 2.45, 0.3, k % 2 ? '#a5f3fc' : '#ffffff', 5, 5);
+      else for (const l of lanes) bursts.burst(x + l * lane - Math.sign(l - runners[p].x / lane || 1) * lane * 0.45, 1.4, 0.4, '#ffffff', 8, 3.5);
       hitSound('phaseJump', combo, 0.35);
       const word = combo >= 10 ? 'Unstoppable!' : combo >= 6 ? 'Awesome!' : combo >= 3 ? 'Great!' : 'Nice!';
       hud.pop(at(p), TALL + 0.9, combo >= 3 ? `${word} ×${combo}` : word, '#fde047');

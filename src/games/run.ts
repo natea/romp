@@ -169,7 +169,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
             th.taken.push(true);
             if (!pl.present) { if (duel && p) th.row!.passed = true; /* nobody running on this track */ }
             else if (duel && judged(p, th)) { /* scored by the duel's own rules */ }
-            else if (th.cleared) { g.scores[p] += 15 * (1 + Math.min(20, ++g.combo[p]) / 10); crew.clear(p, g.combo[p]); }
+            else if (th.cleared) { g.scores[p] += 15 * (1 + Math.min(20, ++g.combo[p]) / 10); crew.clear(p, g.combo[p], th.kind as 'barrels' | 'beam' | 'crates', th.lanes); }
             else if (g.shield[p]) { g.shield[p] = false; crew.saved(p); g.said[p] = { text: 'Shield saved you', until: t + 1.2 }; }
             else {
               g.combo[p] = 0; crew.crash(p, th.kind as 'barrels' | 'beam' | 'crates');
