@@ -35,6 +35,8 @@ const RULES = {
 // Power-ups are bananas with a coloured halo. Each changes what the next few seconds feel like.
 const POWERS = { frenzy: { hex: '#f472b6', name: 'Frenzy!', time: 5 }, double: { hex: '#fde047', name: 'Double points!', time: 8 }, freeze: { hex: '#7dd3fc', name: 'Freeze!', time: 5 } } as const;
 type Power = keyof typeof POWERS;
+// The dice for what is thrown, and when. tools/gauntlet/steady.mjs loads them, so two builds can be shown the same round.
+const chance = (): number => (window as unknown as { __chance?: () => number }).__chance?.() ?? Math.random();
 const v = new Vec3(), ax = new Vec3(), q = new Quat(), turn = new Quat(), spin = new Quat(), rot = new Quat();
 
 type Kind = 'fruit' | 'star' | 'bomb' | 'power';
@@ -43,27 +45,40 @@ type Piece = {
   state: 'off' | 'wait' | 'whole' | 'cut'; kind: Kind; flesh: string; power: Power; zone: number; wait: number; x: number; y: number; vx: number; vy: number; spin: number; age: number; rx: number; ry: number;
   whole: Entity; halo: Entity | null; halves: Half[]; along: Vec3; base: Quat;
 };
-// A launch: where across the zone (-1..1), how long after the phrase starts, how hard (1 = normal), and what.
-type Shot = { at: number; delay: number; lift?: number; kind?: Kind };
+// A launch: where across the zone (-1..1), how long after the phrase starts, how hard (1 = normal), what, how fast it
+// drifts across (in half-zones a second; left out, it leans gently inward), and whether it flies exactly (a shape in the
+// air has to hold its shape).
+type Shot = { at: number; delay: number; lift?: number; kind?: Kind; drift?: number; exact?: boolean };
+const side = () => (chance() < 0.5 ? 1 : -1), somewhere = (reach: number) => (chance() * 2 - 1) * reach;
 // Phrases are the vocabulary of a round: written by hand so that each one invites a particular swing.
 const PHRASES: Record<string, () => Shot[]> = {
-  single: () => [{ at: Math.random() * 1.6 - 0.8, delay: 0 }],
-  pair: () => { const x = 0.3 + Math.random() * 0.4; return [{ at: -x, delay: 0 }, { at: x, delay: 0.08 }]; }, // one for each hand
-  fan: () => { const dir = Math.random() < 0.5 ? 1 : -1; return [-0.8, -0.4, 0, 0.4, 0.8].map((x, k) => ({ at: x * dir, delay: k * 0.13 })); }, // one long sweep across
-  stack: () => { const x = Math.random() * 1.2 - 0.6; return [1.12, 1, 0.88].map((lift, k) => ({ at: x, delay: k * 0.1, lift })); }, // three in a column: one vertical slash
-  fountain: () => [-0.5, -0.25, 0, 0.25, 0.5].map((x) => ({ at: x, delay: 0, lift: 0.9 + Math.random() * 0.25 })), // all at once: the multi-fruit slash
-  dare: () => { const x = Math.random() * 0.8 - 0.4; return [{ at: x - 0.35, delay: 0 }, { at: x, delay: 0.05, kind: 'bomb' as Kind }, { at: x + 0.35, delay: 0.1 }]; }, // fruit either side of a bomb
-  bomb: () => [{ at: Math.random() * 1.6 - 0.8, delay: 0, kind: 'bomb' as Kind }],
-  star: () => [{ at: Math.random() * 1.2 - 0.6, delay: 0, kind: 'star' as Kind, lift: 1.15 }],
+  single: () => [{ at: somewhere(0.8), delay: 0 }],
+  pair: () => { const x = 0.3 + chance() * 0.4; return [{ at: -x, delay: 0 }, { at: x, delay: 0.08 }]; }, // one for each hand
+  trio: () => { const d = side(); return [-0.5, 0, 0.5].map((x, k) => ({ at: x * d, delay: k * 0.22 })); }, // one, two, three
+  dare: () => { const x = somewhere(0.4); return [{ at: x - 0.35, delay: 0 }, { at: x, delay: 0.05, kind: 'bomb' }, { at: x + 0.35, delay: 0.1 }]; }, // fruit either side of a bomb
+  bomb: () => { const x = side() * (0.3 + chance() * 0.4); return [{ at: x, delay: 0, kind: 'bomb' }, { at: -x, delay: 0.15 }]; }, // a bomb, and somewhere better to swing
+  star: () => { const x = somewhere(0.5); return [{ at: x, delay: 0, kind: 'star', lift: 1.15 }, { at: x > 0 ? x - 0.7 : x + 0.7, delay: 0.2 }]; },
+  // Set pieces: a shape hangs in the air for a moment, and one good swing takes all of it.
+  fan: () => { const d = side(); return [-0.8, -0.4, 0, 0.4, 0.8].map((x, k) => ({ at: x * d, delay: k * 0.13 })); }, // one long sweep across
+  row: () => [-0.72, -0.36, 0, 0.36, 0.72].map((x) => ({ at: x, delay: 0, drift: 0, exact: true, lift: 1.02 })), // a level line: straight through it
+  slope: () => { const d = side(); return [0, 1, 2, 3].map((k) => ({ at: (k * 0.32 - 0.48) * d, delay: 0, drift: 0, exact: true, lift: 0.86 + k * 0.09 })); }, // a staircase: one diagonal slash
+  stack: () => { const x = somewhere(0.55); return [1.14, 1.04, 0.93, 0.81].map((lift) => ({ at: x, delay: 0, lift, drift: 0, exact: true })); }, // a column: one slash down
+  fountain: () => [-0.4, -0.2, 0, 0.2, 0.4].map((x, k) => ({ at: x * 0.5, delay: 0, drift: x * 0.5, exact: true, lift: k % 2 ? 1.1 : 0.95 })), // out of one spot, opening like a hand
+  cross: () => [0, 1, 2].flatMap((k) => [-1, 1].map((d) => ({ at: d * 1.02, delay: k * 0.16, drift: -d * (0.68 - k * 0.09), exact: true, lift: 1.04 }))), // from both sides, meeting in the middle
+  geyser: () => [...[-0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75].map((x) => ({ at: x, delay: Math.abs(x) * 0.3, drift: 0, exact: true, lift: 1.12 - Math.abs(x) * 0.22 })), ...[-0.4, 0, 0.4].map((x) => ({ at: x, delay: 0.45, drift: 0, exact: true, lift: 0.95 }))], // all of it, at once
 };
-// What a round is made of, by act. Arcade: teach → develop → twist → frenzy. Weights, not a fixed script: no two rounds alike.
-const ACTS: [until: number, gap: number, mix: [string, number][]][] = [
-  [0.17, 1.15, [['single', 5], ['pair', 3]]],
-  [0.55, 1.35, [['single', 2], ['pair', 3], ['fan', 3], ['stack', 3], ['bomb', 2], ['star', 1]]],
-  [0.83, 1.5, [['pair', 2], ['fan', 3], ['stack', 3], ['fountain', 3], ['dare', 3], ['bomb', 1], ['star', 1]]],
-  [1, 0.55, [['single', 3], ['pair', 3], ['fountain', 2], ['star', 1]]],
+// What a round is made of, by act: teach, develop, twist, frenzy. Each act runs in waves: a few small phrases that build,
+// then a set piece, then a breath. `floor`: how many fruit to keep in the air. The moment a quick player clears the
+// board below it the next phrase comes, so nobody waits; a slower one is not buried, as nothing hurries while plenty is up.
+// `gap`: seconds to the next phrase if nobody cuts. `build`: small phrases before each set piece. Weights, never a script.
+type Act = { until: number; floor: number; gap: number; build: number; mix: [string, number][]; crest: [string, number][] };
+const ACTS: Act[] = [
+  { until: 0.15, floor: 1, gap: 1.25, build: 3, mix: [['single', 3], ['pair', 4]], crest: [['trio', 1], ['row', 1]] },
+  { until: 0.55, floor: 2, gap: 1.3, build: 3, mix: [['single', 3], ['pair', 4], ['trio', 2], ['bomb', 2], ['star', 1]], crest: [['row', 2], ['slope', 2], ['stack', 2], ['fan', 1], ['fountain', 2]] },
+  { until: 0.83, floor: 3, gap: 1.15, build: 3, mix: [['single', 2], ['pair', 4], ['trio', 3], ['dare', 2], ['bomb', 1], ['star', 1]], crest: [['cross', 3], ['row', 1], ['slope', 2], ['stack', 2], ['fountain', 2]] },
+  { until: 1, floor: 6, gap: 0.5, build: 1, mix: [['pair', 3], ['trio', 3], ['star', 1]], crest: [['cross', 3], ['fountain', 3], ['row', 2], ['slope', 1], ['stack', 1]] },
 ];
-const pick = <T,>(mix: [T, number][]) => { let r = Math.random() * mix.reduce((a, [, w]) => a + w, 0); return mix.find(([, w]) => (r -= w) < 0)![0]; };
+const pick = <T,>(mix: [T, number][]) => { let r = chance() * mix.reduce((a, [, w]) => a + w, 0); return mix.find(([, w]) => (r -= w) < 0)![0]; };
 
 export default async function slice({ n, stage, mode, team, best, onEnd, hud, scene, cleanup }: Game) {
   const hard = hardness(stage), rules = RULES[mode as keyof typeof RULES] ?? RULES[''], length = rules.length;
@@ -76,7 +91,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
   const haloMesh = shapes.ring(1.05, 1.3, 40), haloLook = flat('#ffffff', { opacity: 0.85 });
   const add = (e: Entity) => { scene.root.addChild(e); e.enabled = false; return e; };
 
-  const pieces: Piece[] = Array.from({ length: n === 2 ? 56 : 38 }, (_, i) => { // enough fruit for two fountains and a fan to be in the air at once
+  const pieces: Piece[] = Array.from({ length: n === 2 ? 63 : 49 }, (_, i) => { // enough fruit for the geyser while the last set piece is still falling
     const kind: Kind = i % 7 === 4 ? 'bomb' : i % 7 === 5 ? 'star' : i % 7 === 6 ? 'power' : 'fruit', type = i % FRUIT.length;
     const whole = add((kind === 'bomb' ? bomb : kind === 'star' ? star : kind === 'power' ? banana : fruit[type]).clone() as Entity);
     const halo = kind === 'power' ? node(scene.root, haloMesh, haloLook) : null;
@@ -97,9 +112,9 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
   if (!team) divider(scene, n);
 
   const g = {
-    spawnIn: [0.4, 0.7], scores: [0, 0], combo: [0, 0], bestCombo: [0, 0], crits: [0, 0], bestSlash: [0, 0], cut: [0, 0], lives: rules.lives * (team ? 2 : 1) - (team && rules.lives ? 1 : 0),
+    wave: [0, 1].map((z) => ({ next: z * 0.3, since: 9, rest: 0, beat: 0 })), geyser: [false, false], scores: [0, 0], combo: [0, 0], bestCombo: [0, 0], crits: [0, 0], bestSlash: [0, 0], cut: [0, 0], lives: rules.lives * (team ? 2 : 1) - (team && rules.lives ? 1 : 0),
     assist: [0, 0], // 0..1, how much each player is quietly being helped
-    power: { frenzy: [0, 0], double: [0, 0], freeze: [0, 0] } as Record<Power, number[]>, powersLeft: 3, twist: '', lastCut: [-9, -9], lastCrit: [-9, -9], over: false, finale: false,
+    power: { frenzy: [0, 0], double: [0, 0], freeze: [0, 0] } as Record<Power, number[]>, powersLeft: 3, twist: '', lastCut: [-9, -9], lastCrit: [-9, -9], over: false, finale: false, rush: false,
     chain: [0, 1, 2, 3].map(() => ({ n: 0, until: 0, x: 0, y: 0 })), // per hand: fruit cut in one continuous swing
     inside: [0, 1, 2, 3].map(() => false), burst: -1,
   };
@@ -134,17 +149,21 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     if (g.lives <= 0) { say('game_over'); finish(); }
   };
 
+  // Low gravity: throws are gentler to match, so fruit hangs in view instead of sailing off the top.
+  const MOON = 0.45; let moonNow = false; const moonlit = () => moonNow;
+  // A fruit still worth swinging at: rising, hanging, or on its way. (One already falling past the hips is as good as gone.)
+  const playable = (p: Piece, z: number) => p.zone === z && p.kind !== 'bomb' && (p.state === 'wait' || (p.state === 'whole' && (p.vy > 0 || p.y > -1)));
   const launch = (piece: Piece, z: number, shot: Shot) => {
-    const side = shot.at, floaty = rules.gravity, help = 1 - 0.18 * g.assist[z]; // helped players get slower, higher-hanging fruit
+    const at = shot.at, half = (team ? H * 0.8 : zoneHalf(n)) * 0.78, floaty = rules.gravity * (moonlit() ? MOON : 1), help = 1 - 0.18 * g.assist[z]; // helped players get slower, higher-hanging fruit
     Object.assign(piece, {
-      state: 'wait', wait: shot.delay, zone: z, spin: Math.random() * 4 - 2, x: (team ? 0 : zoneX(n, z)) + side * (team ? H * 0.8 : zoneHalf(n)) * 0.78, y: -H / 2 - R,
-      vx: -side * (0.4 + Math.random() * 0.8) * help, vy: ((piece.kind === 'star' ? 11.5 : 10) + Math.random() * 1.6) * (shot.lift ?? 1) * Math.sqrt(floaty) * (0.96 + 0.04 * help), rx: Math.random() * 360, ry: Math.random() * 360,
+      state: 'wait', wait: shot.delay, zone: z, spin: chance() * 4 - 2, x: (team ? 0 : zoneX(n, z)) + at * half, y: -H / 2 - R,
+      vx: (shot.drift !== undefined ? shot.drift * half * Math.sqrt(floaty) : -at * (0.4 + chance() * 0.8)) * help, vy: ((piece.kind === 'star' ? 11.5 : 10) + (shot.exact ? 0.8 : chance() * 1.6)) * (shot.lift ?? 1) * Math.sqrt(floaty) * (0.96 + 0.04 * help), rx: chance() * 360, ry: chance() * 360,
     });
-    if (piece.kind === 'power') piece.power = (['frenzy', 'double', 'freeze'] as Power[])[Math.floor(Math.random() * 3)];
+    if (piece.kind === 'power') piece.power = (['frenzy', 'double', 'freeze'] as Power[])[Math.floor(chance() * 3)];
   };
   const take = (kind: Kind, bombsOk: boolean) => {
     const free = pieces.filter((p) => p.state === 'off' && p.kind === kind);
-    return kind === 'bomb' && !bombsOk ? undefined : free[Math.floor(Math.random() * free.length)];
+    return kind === 'bomb' && !bombsOk ? undefined : free[Math.floor(chance() * free.length)];
   };
 
   return (rawDt: number) => {
@@ -153,27 +172,39 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     const bonus = chords.tick(real, t); // one piano: a team banks it once, rivals both get it
     for (let z = 0; z < (team ? 1 : n); z++) g.scores[z] += bonus;
     const ending = t >= length, progress = isFinite(length) ? Math.min(1, Math.max(0, t) / length) : Math.min(0.82, 0.17 + t / 140);
-    const act = ACTS.find(([until]) => progress <= until) ?? ACTS[3], frenzy = mode === '' && t > length - FRENZY && !ending;
+    const act = ACTS.find((a) => progress <= a.until) ?? ACTS[3], frenzy = mode === '' && t > length - FRENZY && !ending;
 
+    if (frenzy && !g.rush) { g.rush = true; hud.banner('Final rush!', 1300); }
     // The twist: two-thirds through an Arcade round the rules bend for a while, and the stage says how.
     if (mode === '' && !g.twist && progress > 0.58) {
-      g.twist = Math.random() < 0.5 ? 'moon' : 'storm';
+      g.twist = chance() < 0.5 ? 'moon' : 'storm';
       hud.banner(g.twist === 'moon' ? 'Low gravity!' : 'Bomb storm · double points!', 1800); sfx('zapThreeToneUp', { vol: 0.7 });
     }
     const twisting = g.twist && progress > 0.58 && progress < 0.83, moon = twisting && g.twist === 'moon', storm = twisting && g.twist === 'storm';
+    moonNow = !!moon;
 
     for (let z = 0; z < n; z++) {
       const own = team ? 0 : z;
       for (const k of Object.keys(g.power) as Power[]) g.power[k][own] = Math.max(0, g.power[k][own] - real / (team ? n : 1));
-      const slowed = g.power.freeze[own] > 0 ? 0.4 : 1;
-      if (t < 0 || ending || (g.spawnIn[z] -= real * slowed) > 0) continue;
-      const rush = g.power.frenzy[own] > 0;
-      g.spawnIn[z] = (rush ? 0.3 : frenzy ? 0.34 : act[1] * (1 - 0.25 * progress) * (mode === 'zen' ? 1.25 : 1) * (rules.lives ? Math.max(0.45, 1 - t / 200) : 1) + Math.random() * 0.3) / hard; // Classic only ever gets faster
-      const name = rush ? (Math.random() < 0.5 ? 'fountain' : 'fan') : storm && Math.random() < 0.45 ? (Math.random() < 0.5 ? 'dare' : 'bomb') : pick(act[2]);
+      if (t < -0.3 || ending) continue; // the first fruit is already in the air on "Go!"
+      const slow = real * (g.power.freeze[own] > 0 ? 0.4 : 1), w = g.wave[z], rush = g.power.frenzy[own] > 0, left = length - t;
+      w.next -= slow; w.since += slow; w.rest -= slow;
+      const up = pieces.reduce((k, p) => k + +playable(p, z), 0), help = g.assist[z];
+      // Fewer at once for somebody who is struggling, one more for somebody on a roll; just one while the round catches its breath.
+      const floor = mode === 'zen' ? 2 : w.rest > 0 ? 1 : rush ? 6 : Math.max(1, act.floor - (help > 0.5 ? 1 : 0) + (g.combo[z] >= 20 && act.floor > 1 ? 1 : 0)), cap = floor * 2 + (rush || frenzy ? 4 : 3) - Math.round(help * 2);
+      const geyser = frenzy && left < 2.1 && !g.geyser[z]; // the last throw of the round: everything
+      if (!geyser && !(up < floor && w.since > (w.rest > 0 || up ? 0.3 : 0.1)) && (w.next > 0 || up >= cap)) continue;
+      const crest = !rush && w.beat >= act.build && !geyser;
+      if (crest && up > 2 && w.since < 0.9) continue; // a set piece waits for a little room, so its shape can be read
+      const pace = (mode === 'zen' ? 1.4 : 1) * (rules.lives ? Math.max(0.5, 1.1 - t / 200) : 1) / hard; // Classic only ever gets faster
+      w.since = 0; w.next = (rush ? 0.45 : act.gap + chance() * 0.3) * pace;
+      const name = geyser ? 'geyser' : rush ? pick([['fountain', 2], ['fan', 1], ['cross', 1], ['row', 1]]) : crest ? pick(act.crest) : storm && chance() < 0.45 ? (chance() < 0.6 ? 'dare' : 'bomb') : pick(act.mix);
+      if (geyser) g.geyser[z] = true;
+      if (crest) { w.beat = 0; w.rest = frenzy ? 0 : 1.1 * pace; w.next = (frenzy ? 0.8 : 1.5) * pace; } else w.beat++;
       // Now and then a power-up rides along instead (Arcade only, three a round, never in the last act).
-      const power = rules.powers && g.powersLeft > 0 && progress > 0.2 && progress < 0.8 && Math.random() < 0.09 && !rush;
-      for (const shot of power ? [{ at: Math.random() * 1.2 - 0.6, delay: 0, kind: 'power' as Kind, lift: 1.1 }] : PHRASES[name]()) {
-        const piece = take(shot.kind ?? 'fruit', rules.bombs && !rush && !frenzy && t > 6);
+      const power = rules.powers && g.powersLeft > 0 && progress > 0.2 && progress < 0.8 && !crest && !rush && chance() < 0.1;
+      for (const shot of power ? [{ at: 0.35, delay: 0, kind: 'power' as Kind, lift: 1.1 }, { at: -0.35, delay: 0.1 }] : PHRASES[name]()) {
+        const piece = take(shot.kind ?? 'fruit', rules.bombs && !rush && !frenzy && t > 6 && pieces.filter((p) => p.zone === z && p.kind === 'bomb' && (p.state === 'wait' || p.state === 'whole')).length < (storm ? 2 : 1));
         if (!piece) continue;
         if (piece.kind === 'power') g.powersLeft--;
         launch(piece, z, shot);
@@ -185,7 +216,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     // ---- the finale: hammer the melon ------------------------------------------------------------------------------
     if (ending && rules.finale) {
       const into = t - length;
-      if (!g.finale) { g.finale = true; hud.banner('Smash the melon!', 1500); say('final_round'); for (const pc of pieces) if (pc.state !== 'cut') pc.state = 'off'; }
+      if (!g.finale) { g.finale = true; hud.banner('Smash the melon!', 1500); say('final_round'); for (const pc of pieces) if (pc.state === 'wait') pc.state = 'off'; } // what is in the air falls away behind the melon
       melons.forEach((m, k) => {
         const rise = Math.min(1, into / 0.5), size = 2.6 + m.hits * 0.035;
         m.y = -H / 2 - 3 + rise * (H / 2 + 3 + 0.2);
@@ -274,7 +305,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
 
     // ---- everything in the air ---------------------------------------------------------------------------------------
     for (const pc of pieces) {
-      const own = team ? 0 : pc.zone, dt = real * (g.power.freeze[own] > 0 ? 0.4 : 1), grav = GRAVITY * rules.gravity * (moon ? 0.45 : 1);
+      const own = team ? 0 : pc.zone, dt = real * (g.power.freeze[own] > 0 ? 0.4 : 1), grav = GRAVITY * rules.gravity * (moon ? MOON : 1);
       if (pc.state === 'wait' && (pc.wait -= dt) <= 0) pc.state = 'whole';
       if (show(pc.whole, pc.state === 'whole')) {
         pc.vy += grav * dt; pc.x += pc.vx * dt; pc.y += pc.vy * dt;
@@ -287,7 +318,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
         } else pc.whole.setLocalEulerAngles(pc.rx, pc.ry, 0);
         if (pc.y < -H / 2 - 2 * R && pc.vy < 0) { // dropped
           pc.state = 'off';
-          if (pc.kind === 'fruit') { g.combo[pc.zone] = 0; g.assist[pc.zone] = Math.min(1, g.assist[pc.zone] + 0.12); lose(pc.x); }
+          if (pc.kind === 'fruit' && !ending) { g.combo[pc.zone] = 0; g.assist[pc.zone] = Math.min(1, g.assist[pc.zone] + 0.12); lose(pc.x); }
         }
       }
       if (pc.halo && show(pc.halo, pc.state === 'whole')) {
@@ -302,7 +333,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
         const on = pc.state === 'cut';
         show(half.obj, on);
         if (!on) return;
-        half.vy += grav * dt; half.x += half.vx * dt; half.y += half.vy * dt;
+        half.vy += GRAVITY * rules.gravity * 1.3 * dt; half.x += half.vx * dt; half.y += half.vy * dt;
         half.obj.setLocalPosition(half.x, half.y, 0);
         spin.setFromEulerAngles(0, 0, pc.age * (k ? 1 : -1) * (70 + 50 * Math.abs(pc.spin)));
         q.copy(spin).mul(turn.setFromAxisAngle(pc.along, (k ? open : -open) * DEG));
