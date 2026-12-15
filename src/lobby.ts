@@ -296,7 +296,7 @@ async function build() {
       const lap = t % 5.2, z = [16 - lap * SPEED, 16 - ((t + 2.6) % 5.2) * SPEED]; // a barrel for each of the two in front, in turn
       band.forEach((a, i) => {
         const lift = i < 2 ? Math.max(0, 1 - ((z[i] - AT[i][1]) / 3.1) ** 2) : 0, stride = (t * 2.9 + i * 0.5) % 1;
-        a.root.setLocalPosition(AT[i][0], lift * 0.85 + Math.abs(Math.sin(stride * Math.PI)) * 0.06, AT[i][1]); a.root.setLocalEulerAngles(lift > 0 ? 2 : 9, 8 + i * 5, Math.sin(t * 5.8 + i) * 2.5); a.act(lift > 0 ? 'Jump' : 'Running', 0.1, 1.15);
+        a.root.setLocalPosition(AT[i][0], lift * 0.85 + Math.abs(Math.sin(stride * Math.PI)) * 0.06, AT[i][1]); a.root.setLocalEulerAngles(lift > 0 ? 2 : 9, 8 + i * 5, Math.sin(t * 5.8 + i) * 2.5); a.act('Running', 0.1, lift > 0 ? 0.6 : 1.15); // (the jump clip tucks the feet up at the lens: a leap in full stride reads better from the front)
         if (i < 2 && lift === 0 && ((stride < 0.5) !== (((t - dt) * 2.9 + i * 0.5) % 1 < 0.5))) dust.burst(AT[i][0] + (stride < 0.5 ? 0.25 : -0.25), 0.05, AT[i][1] - 0.2, '#fff0d6', 3, 1.6);
         if (i < 2 && was[i] > 0.15 && lift === 0) dust.burst(AT[i][0], 0.05, AT[i][1], '#fff0d6', 14, 3.2); if (i < 2) was[i] = lift;
       });
