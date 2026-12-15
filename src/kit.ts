@@ -25,7 +25,7 @@ export type Hud = ((key: HudKey, text: string) => void) & {
   flash: (color: string) => void; shake: (amount?: number) => void; p: (kind: 's' | 'h', p: number, text: string) => void;
   banner: (text: string, ms?: number) => void; // a line across the middle of the stage: a twist, a power-up, "New best!"
   chord: (state: ChordState, symbol: string, note: string, left: number) => void; // the chord to play; `left` (0..1) is the time remaining
-  pop: (x: number, y: number, text: string, color?: string, z?: number) => void; // a word that rises from a point in the scene and fades
+  pop: (x: number, y: number, text: string, color?: string, z?: number, size?: number) => void; // a word that rises from a point in the scene and fades (size > 1: bigger, tilted, slammed in)
   race?: (a: number, b: number) => void; // the duel's tug of war under the clock: player 1's points against player 2's
 };
 
@@ -139,7 +139,8 @@ export type StageHand = { p: number; x: number; y: number; px: number; py: numbe
 export type HandMap = { cx: (p: number) => number; hw: number; hh: number; cy?: number };
 // `swing`: hand speed (stage units/s) that earns a whoosh the moment it is reached; 0 = silent hands.
 // `tones`: a colour per hand ([left, right]) instead of one per player — for games where which hand matters.
-export function hands(scene: Scene, n: number, map: HandMap = { cx: (p) => zoneX(n, p), hw: zoneHalf(n), hh: H / 2 }, swing = 6, tones?: string[]) {
+// `rest`: the bead's size when the hand is still (it grows with speed); a game with its own blade keeps it small.
+export function hands(scene: Scene, n: number, map: HandMap = { cx: (p) => zoneX(n, p), hw: zoneHalf(n), hh: H / 2 }, swing = 6, tones?: string[], rest = 0.95) {
   // Glass hands: a bead of light with a halo in the player's colour, and a trail that is brightest at the hand and
   // fades to nothing — light, not paint, so fast hands never hide what they are about to hit.
   const bead = shapes.quad(2, 2);
@@ -168,7 +169,7 @@ export function hands(scene: Scene, n: number, map: HandMap = { cx: (p) => zoneX
       s.x = s.px + (tx - s.px) * k;
       s.y = s.py + (ty - s.py) * k;
       cursor.setLocalPosition(s.x, s.y, 1);
-      const swell = 0.95 + Math.min(0.7, own.pace * 0.04); // a fast hand burns brighter
+      const swell = rest + Math.min(0.7, own.pace * 0.04); // a fast hand burns brighter
       cursor.setLocalScale(swell, swell, 1);
       if (was) { pts.copyWithin(2, 0, (TRAIL - 1) * 2); age.copyWithin(1, 0, TRAIL - 1); for (let k = 1; k < TRAIL; k++) age[k] += dt; }
       else for (let k = 0; k < TRAIL; k++) { pts.set([s.x, s.y], k * 2); age[k] = k ? 1 : 0; }

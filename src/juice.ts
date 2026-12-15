@@ -257,7 +257,7 @@ export function juice(parent: GraphNode) {
 // The blade: what a fast hand leaves behind. A bright, tapered slash along the last ~150 ms of the swing, white-hot
 // down its middle with a glow in the player's colour at its edges. It is as wide as the swing is fast and is gone
 // almost as soon as the hand stops, so a big swing looks like a sword stroke and a still hand is just its bead.
-const BLADE = 20, BLADE_TIME = 0.15;
+const BLADE = 24, BLADE_TIME = 0.2;
 type Hand = { p: number; x: number; y: number; speed: number; on: boolean };
 export function blades(parent: GraphNode, colors: string[]) {
   const looks = colors.map((hex) => {
@@ -288,13 +288,13 @@ export function blades(parent: GraphNode, colors: string[]) {
       b.path.unshift({ x: h.x, y: h.y, t: now });
       while (b.path.length > 2 && now - b.path[b.path.length - 1].t > BLADE_TIME * 1.5) b.path.pop();
       // How bright and wide: rises at once with a fast hand, falls away over a tenth of a second when it slows.
-      const want = Math.min(1, Math.max(0, (h.speed - 3) / 7));
-      b.power = want > b.power ? want : Math.max(want, b.power - dt * 8);
-      b.look.setParameter('uOn', Math.min(1, b.power * 1.6));
-      const pos = b.strip.positions, W = 0.1 + 0.24 * b.power;
+      const want = Math.min(1, Math.max(0, (h.speed - 1.2) / 8));
+      b.power = want > b.power ? want : Math.max(want, b.power - dt * 4);
+      b.look.setParameter('uOn', Math.min(1, b.power * 2.5));
+      const pos = b.strip.positions, W = 0.14 + 0.34 * b.power;
       let j = 0;
       for (let k = 0; k < BLADE; k++) { // resample the path at even steps back in time, head first
-        const age = (k / (BLADE - 1)) * BLADE_TIME * (0.4 + 0.6 * b.power), at = now - age;
+        const age = (k / (BLADE - 1)) * BLADE_TIME * (0.55 + 0.45 * b.power), at = now - age;
         while (j < b.path.length - 2 && b.path[j + 1].t > at) j++;
         const p = b.path[j], q = b.path[Math.min(j + 1, b.path.length - 1)], f = p.t === q.t ? 0 : Math.min(1, Math.max(0, (p.t - at) / (p.t - q.t)));
         const x = p.x + (q.x - p.x) * f, y = p.y + (q.y - p.y) * f;
