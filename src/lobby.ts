@@ -3,11 +3,11 @@
 // any element with data-view="jump" (say) shows that little scene exactly where the element is, frame by frame,
 // so the DOM lays the cards out and moves them, and the picture inside is always alive. Nothing here touches React.
 import {
-  CameraFrame, Color, Entity, Mesh, MeshInstance, ShaderMaterial, StandardMaterial, Texture, Vec3, Vec4, ADDRESS_REPEAT, BLEND_NORMAL, CULLFACE_NONE, FILTER_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR,
+  CameraFrame, Color, Entity, Mesh, MeshInstance, ShaderMaterial, StandardMaterial, Texture, Vec3, Vec4, ADDRESS_REPEAT, BLEND_ADDITIVEALPHA, BLEND_NORMAL, CULLFACE_NONE, FILTER_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR,
   GAMMA_SRGB, PIXELFORMAT_RGBA8, SEMANTIC_POSITION, SHADOW_PCF3_32F, TONEMAP_LINEAR,
   type AnimTrack, type Asset, type ContainerResource,
 } from 'playcanvas';
-import { app, boundsOf, clippable, instantiate, keep, mount, setClip, shapes, unmount } from './engine.ts';
+import { app, boundsOf, clippable, instanced, instantiate, keep, mount, setClip, shapes, unmount } from './engine.ts';
 import { bursts as makeBursts } from './kit.ts';
 import { PLAYER_COLORS, effects, pace } from './pace.ts';
 
@@ -119,7 +119,7 @@ async function build() {
   };
   // Key art lighting: a warm sun over the right shoulder, and two coloured lights from behind that draw a pink and a
   // cyan edge down every character and prop, so they stand off the background instead of sitting in it.
-  light(5, 9, 7, '#ffe6c2', 1.3, true); light(-7, 3.5, -8, '#ff4fc3', 1.25, false); light(8, 3, -7, '#3fe0ff', 1.05, false);
+  light(5, 9, 7, '#ffe6c2', 1.55, true); light(-7, 3.5, -8, '#ff4fc3', 1.25, false); light(8, 3, -7, '#3fe0ff', 1.05, false);
 
   // The ground's pictures: mown grass with flecks, and the game's three lanes with a striped kerb.
   const GRASS = 12, ROAD = 6.4, TILE = 6.4;
@@ -156,11 +156,26 @@ async function build() {
   const slide = (run: number) => { grass.diffuseMapOffset.set(0, (-run / GRASS) % 1); road.diffuseMapOffset.set(0, (-run / TILE) % 1); grass.update(); road.update(); };
   const SPEED = 9;
 
+  const burstsOf = (root: Entity) => keep(() => makeBursts(root));
   // ---- the big picture: three runners coming down the road ----
   const main = place(), camera = eye(main, [0, 2, 8], [0, 1.5, 0], 38, 0), back = wash(camera, '#3a1fc4', '#ff8ccf', '#ffe7a3', [0.62, 0.6], 0.5);
   const passMain = route(main, 84), clouds = [[-16, 15, -40, 2.1], [9, 19, -46, 2.8], [30, 13, -44, 2.2], [-38, 21, -50, 3], [50, 22, -52, 3], [-6, 29, -48, 2.4], [22, 32, -50, 2.6]].map(([x, y, z, k]) => ({ e: cloud(main, x, y, z, k), x, y, z }));
   const band = await Promise.all(CAST.map((hex, i) => actor(main, hex, i < 2 ? i : undefined))), titleBarrels = [0, 1].map(() => copy(main, barrel)), titleCoins = Array.from({ length: 8 }, () => copy(main, coin));
   const AT = [[-1.55, 0.5], [0.15, -0.3], [-3.1, -2.6]];
+  // A party along the road: bunting strung across it every few metres, streaming overhead as the kids run, and confetti
+  // drifting down through the light. It fills the sky with colour and says how fast they are going.
+  const flagMesh = new Mesh(device); flagMesh.setPositions([-0.34, 0, 0, 0.34, 0, 0, 0, -0.72, 0]); flagMesh.setNormals([0, 0, 1, 0, 0, 1, 0, 0, 1]); flagMesh.setIndices([0, 2, 1]); flagMesh.update();
+  const flagLooks = ['#ff4f9a', '#ffd23d', '#3de1ff', '#7dff5a', '#ff8a3d', '#b36bff'].map((hex) => { const m = paint(hex, 0.45, 0.2); m.cull = CULLFACE_NONE; m.update(); return m; });
+  const cord = keep(() => shapes.box(1, 0.05, 0.05)), cordLook = paint('#fff6e0', 0.3);
+  const garlands = Array.from({ length: 5 }, (_, g) => {
+    const e = new Entity(); main.addChild(e); const span = 13, sag = 0.9;
+    put(e, cord, cordLook, 0, 4.6 - sag * 0.6, 0, false).setLocalScale(span, 1, 1);
+    for (let k = 0; k < 17; k++) { const u = k / 16 - 0.5, f = put(e, flagMesh, flagLooks[(k + g) % 6], u * span, 4.6 - sag * (1 - (2 * u) ** 2), 0, false); f.setLocalEulerAngles(0, 0, (k % 2 ? 4 : -4)); }
+    return e;
+  });
+  const confetti = keep(() => instanced(main, shapes.facets(0.07), 90)), drift = Array.from({ length: 90 }, () => ({ x: (Math.random() - 0.5) * 12, y: Math.random() * 7, z: -3 + Math.random() * 6, v: 0.6 + Math.random() * 0.9, w: Math.random() * 6 }));
+  drift.forEach((_, i) => confetti.paint(i, ['#ff4f9a', '#ffd23d', '#3de1ff', '#7dff5a', '#ffffff', '#b36bff'][i % 6]));
+  const dust = burstsOf(main);
   // ---- the podium, on its own lawn ----
   const lawn = place(); put(lawn, grassMesh, grass, 0, 0, 0, false);
   for (let i = 0; i < 26; i++) { const a = Math.PI * (0.02 + (i / 25) * 0.96), r = 13 + (i % 4) * 3.2; copy(lawn, [oak, pine, tree, pine][i % 4], Math.cos(a) * r * 1.5, 0, -Math.sin(a) * r + 2, i * 77, 1 + (i % 3) * 0.15); }
@@ -171,7 +186,6 @@ async function build() {
 
   // ---- the windows ----
   const views: Record<string, View> = {};
-  const burstsOf = (root: Entity) => keep(() => makeBursts(root));
   async function track(name: string, kind: 'run' | 'lean' | 'jump' | 'duck', from: [number, number, number], to: [number, number, number], fov: number, hex = CAST[0]) {
     const root = place(), cam = eye(root, from, to, fov, 1), sky = wash(cam, '#2b95ff', '#b8f1ff', '#fff6cf', [0.5, 0.45], 0.2), pass = route(root, 44, spot * 11), who = await actor(root, hex, CAST.indexOf(hex) === 1 ? 1 : 0), bits = burstsOf(root);
     const wall = [-1, 0, 1].map((l) => copy(root, barrel, l * 1.75, 0, 0)), stack = [-1, 0, 1].flatMap((l) => [0, 1].map((y) => ({ l, e: copy(root, crate, l * 1.85, y * 1.42, 0) }))), coins = Array.from({ length: 6 }, () => copy(root, coin));
@@ -180,9 +194,10 @@ async function build() {
     views[name] = { root, camera: cam, fov, back: sky, tick(t, dt) {
       const lap = Math.floor(t / PERIOD), z = 15 - (t % PERIOD) * SPEED * 1.28, what = kind === 'run' ? (['jump', 'lean', 'duck', 'lean'] as const)[lap % 4] : kind, open = [1, -1, 0, -1, 1, 0][lap % 6];
       pass(t * SPEED);
-      wall.forEach((e, i) => { e.enabled = what === 'jump'; e.setLocalPosition((i - 1) * 1.75, 0, z); });
-      beam.enabled = what === 'duck'; beam.setLocalPosition(0, 0, z);
-      stack.forEach(({ l, e }, i) => { e.enabled = what === 'lean' && l !== open; e.setLocalPosition(l * 1.85, (i % 2) * 1.42, z); });
+      const up = ease(clamp((from[2] - 0.6 - z) / 1.4)), here = up > 0.01; // obstacles spring out of the road once they are past the lens, never sweep through it
+      wall.forEach((e, i) => { e.enabled = here && what === 'jump'; e.setLocalPosition((i - 1) * 1.75, 0, z); e.setLocalScale(1, up, 1); });
+      beam.enabled = here && what === 'duck'; beam.setLocalPosition(0, 0, z); beam.setLocalScale(1, up, 1);
+      stack.forEach(({ l, e }, i) => { e.enabled = here && what === 'lean' && l !== open; e.setLocalPosition(l * 1.85, (i % 2) * 1.42 * up, z); e.setLocalScale(1, up, 1); });
       const lane = what === 'lean' && z < 10.5 && z > -2.5 ? open : 0, vx = (lane * 1.85 - x) * Math.min(1, dt * 7); x += vx;
       const lift = what === 'jump' ? Math.max(0, 1 - (z / 3.4) ** 2) : 0, low = what === 'duck' ? ease(clamp((3.6 - Math.abs(z)) / 1.1)) : 0;
       who.act(lift > 0 ? 'Jump' : low > 0.3 ? 'Sitting' : 'Running', 0.1, lift > 0 || low > 0.3 ? 1 : 1.05);
@@ -204,9 +219,9 @@ async function build() {
     views[name] = { root, camera: cam, fov, back: sky, tick(t, dt) {
       const lap = Math.floor(t / period), o = root.getPosition(); let swing = 9;
       for (const s of all) {
-        const u = t - lap * period - s.at, rise = 0.75, cut = u - rise, y = s.y - 7 * Math.max(0, 1 - u / rise) ** 2, spin = 25 + u * 70; // up to its place, then cut
+        const u = t - lap * period - s.at, rise = 0.75, cut = u - rise, y = s.y - 2.6 * Math.max(0, 1 - u / rise) ** 2, pop = ease(clamp(u / 0.22)), spin = 25 + u * 70; // up to its place, then cut
         if (Math.abs(cut) < Math.abs(swing)) swing = cut;
-        s.whole.enabled = u > 0 && cut < 0; s.whole.setLocalPosition(s.x, y, 0); s.whole.setLocalEulerAngles(18, spin, 12);
+        s.whole.enabled = u > 0 && cut < 0; s.whole.setLocalPosition(s.x, y, 0); s.whole.setLocalEulerAngles(18, spin, 12); s.whole.setLocalScale(pop, pop, pop);
         for (const { e, side } of s.halves) {
           e.enabled = cut >= 0 && cut < 1.6; if (!e.enabled) continue;
           const roll = side * cut * -95, hx = s.x + side * n[0] * cut * 2.6, hy = s.y + side * n[1] * (0.12 + cut * 2.4) - 6.5 * cut * cut, a = roll / deg, nx = side * (n[0] * Math.cos(a) - n[1] * Math.sin(a)), ny = side * (n[0] * Math.sin(a) + n[1] * Math.cos(a));
@@ -222,11 +237,16 @@ async function build() {
     } };
   }
   // A piano you could stand on. Whoever plays it hops from key to key; the key goes down and lights.
-  const ivory = paint('#fffdf6', 0.1, 0.7), ebony = paint('#2a2150', 0, 0.8), litKey = paint('#ffd93d', 0.7, 0.6), whiteKey = keep(() => shapes.box(1.42, 0.7, 5)), blackKey = keep(() => shapes.box(0.85, 0.6, 2.9));
+  const glowRamp = new Texture(device, { width: 4, height: 64, format: PIXELFORMAT_RGBA8, mipmaps: false, minFilter: FILTER_LINEAR, magFilter: FILTER_LINEAR });
+  { const c = document.createElement('canvas'); c.width = 4; c.height = 64; const g = c.getContext('2d')!, grad = g.createLinearGradient(0, 0, 0, 64); grad.addColorStop(0, '#fff'); grad.addColorStop(0.35, '#999'); grad.addColorStop(1, '#000'); g.fillStyle = grad; g.fillRect(0, 0, 4, 64); glowRamp.setSource(c); }
+  const beamMesh = new Mesh(device); beamMesh.setPositions([-0.72, 0, 0, 0.72, 0, 0, 0.72, 4.2, 0, -0.72, 4.2, 0]); beamMesh.setNormals([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]); beamMesh.setUvs(0, [0, 0, 1, 0, 1, 1, 0, 1]); beamMesh.setIndices([0, 1, 2, 0, 2, 3]); beamMesh.update();
+  const ivory = paint('#fffdf6', 0.1, 0.7), ebony = paint('#2a2150', 0, 0.8), litKey = paint('#ffe14d', 1.1, 0.6), whiteKey = keep(() => shapes.box(1.42, 0.7, 5)), blackKey = keep(() => shapes.box(0.85, 0.6, 2.9));
   async function piano(name: string, cast: { hex: string; from: number; to: number }[], tones: [string, string, string], from: [number, number, number], to: [number, number, number], fov: number) {
     const root = place(), cam = eye(root, from, to, fov, 1), sky = wash(cam, ...tones, [0.5, 0.55], 0.65), bits = burstsOf(root);
     put(root, keep(() => shapes.cylinder(11, 0.4, 64)), paint('#24145c', 0.15, 0.85), 0, -0.95, -1, false); put(root, keep(() => shapes.cylinder(11.3, 0.2, 64)), paint('#ff5cc8', 0.8), 0, -1.05, -1, false);
-    const keys = Array.from({ length: 11 }, (_, i) => ({ e: put(root, whiteKey, ivory, (i - 5) * 1.5, -0.35, 0), down: 0 }));
+    // A pressed key glows: it lights up, and light rises off it in a soft column, as if the note itself shone.
+    const beamLook = new StandardMaterial(); beamLook.useLighting = false; beamLook.useSkybox = false; beamLook.useFog = false; beamLook.diffuse = new Color(0, 0, 0); beamLook.emissive = new Color().fromString('#ffc43d'); beamLook.emissiveIntensity = 2.4; beamLook.opacityMap = glowRamp; beamLook.opacityMapChannel = 'r'; beamLook.blendType = BLEND_ADDITIVEALPHA; beamLook.depthWrite = false; beamLook.cull = CULLFACE_NONE; beamLook.update();
+    const keys = Array.from({ length: 11 }, (_, i) => { const beam = put(root, beamMesh, beamLook, (i - 5) * 1.5, 0, 0.6, false); beam.render!.receiveShadows = false; return { e: put(root, whiteKey, ivory, (i - 5) * 1.5, -0.35, 0), beam, down: 0 }; });
     [0, 1, 3, 4, 5, 7, 8].forEach((i) => put(root, blackKey, ebony, (i - 4.5) * 1.5, 0.15, -1.15));
     const players = await Promise.all(cast.map(async (c) => ({ ...c, who: await actor(root, c.hex), key: c.from })));
     const HOP = 0.62;
@@ -237,7 +257,7 @@ async function build() {
         p.who.act('Running', 0.1, 1.2); p.who.root.setLocalPosition(x, (hop > 0.02 ? hop : -0.14) + 0, 1.35); p.who.root.setLocalEulerAngles(0, (players.length > 1 ? (i ? -55 : 55) : 0) + (z - a) * 22, (a - z) * 5 * Math.sin(Math.PI * k));
         const at = u > 0.74 ? z : a; if (at !== p.key) { p.key = at; bits.burst(((at - 5) * 1.5), 0.3, 2, ['#ffd93d', '#ff5c9a', '#3de1ff', '#7dff7a'][at % 4], 9, 4.5); }
       });
-      keys.forEach((k, i) => { const on = players.some((p) => p.key === i); k.down += ((on ? 1 : 0) - k.down) * Math.min(1, dt * 22); k.e.setLocalPosition((i - 5) * 1.5, -0.35 - k.down * 0.18, 0); k.e.render!.meshInstances[0].material = on ? litKey : ivory; });
+      keys.forEach((k, i) => { const on = players.some((p) => p.key === i); k.down += ((on ? 1 : 0) - k.down) * Math.min(1, dt * 22); k.e.setLocalPosition((i - 5) * 1.5, -0.35 - k.down * 0.18, 0); k.e.render!.meshInstances[0].material = on ? litKey : ivory; k.beam.enabled = k.down > 0.02; k.beam.setLocalScale(1, 0.4 + k.down * 0.6, 1); k.beam.render!.meshInstances[0].setParameter('material_opacity', k.down * 0.9); });
       bits.update(dt);
     } };
   }
@@ -254,7 +274,7 @@ async function build() {
 
   // ---- every frame ----
   let mood: Mood = { shot: 'title' }, since = 0, t = 0, on = false, frame: CameraFrame | undefined;
-  const from = new Vec3(), aim = new Vec3(), goal = new Vec3(), look = new Vec3(), cheers = burstsOf(lawn);
+  const from = new Vec3(), aim = new Vec3(), goal = new Vec3(), look = new Vec3(), cheers = burstsOf(lawn), was = [0, 0];
   const SHOTS: Record<Shot, { in: Entity; from: number[]; to: number[]; fov: number }> = {
     title: { in: main, from: [0.95, 0.75, 5.9], to: [0.95, 1.45, 0], fov: 40 }, sky: { in: main, from: [0.4, 3.5, 9], to: [0.4, 9.5, -8], fov: 46 },
     podium: { in: lawn, from: [1.7, 2.1, 9.2], to: [1.7, 2.35, 0], fov: 34 }, swap: { in: lawn, from: [0, 2.2, 10.5], to: [0, 1.1, 0], fov: 34 },
@@ -274,7 +294,15 @@ async function build() {
       passMain(t * SPEED);
       clouds.forEach((c, i) => c.e.setLocalPosition(((c.x + t * (0.5 + i * 0.07) + 55) % 110) - 55, c.y, c.z));
       const lap = t % 5.2, z = [16 - lap * SPEED, 16 - ((t + 2.6) % 5.2) * SPEED]; // a barrel for each of the two in front, in turn
-      band.forEach((a, i) => { const lift = i < 2 ? Math.max(0, 1 - ((z[i] - AT[i][1]) / 3.1) ** 2) : 0; a.root.setLocalPosition(AT[i][0], lift * 1.35, AT[i][1]); a.root.setLocalEulerAngles(0, 8 + i * 5, 0); a.act(lift > 0 ? 'Jump' : 'Running', 0.1, 1); });
+      band.forEach((a, i) => {
+        const lift = i < 2 ? Math.max(0, 1 - ((z[i] - AT[i][1]) / 3.1) ** 2) : 0, stride = (t * 2.9 + i * 0.5) % 1;
+        a.root.setLocalPosition(AT[i][0], lift * 0.85 + Math.abs(Math.sin(stride * Math.PI)) * 0.06, AT[i][1]); a.root.setLocalEulerAngles(lift > 0 ? 2 : 9, 8 + i * 5, Math.sin(t * 5.8 + i) * 2.5); a.act(lift > 0 ? 'Jump' : 'Running', 0.1, 1.15);
+        if (i < 2 && lift === 0 && ((stride < 0.5) !== (((t - dt) * 2.9 + i * 0.5) % 1 < 0.5))) dust.burst(AT[i][0] + (stride < 0.5 ? 0.25 : -0.25), 0.05, AT[i][1] - 0.2, '#fff0d6', 3, 1.6);
+        if (i < 2 && was[i] > 0.15 && lift === 0) dust.burst(AT[i][0], 0.05, AT[i][1], '#fff0d6', 14, 3.2); if (i < 2) was[i] = lift;
+      });
+      garlands.forEach((g, i) => (g.enabled = mood.shot === 'title') && g.setLocalPosition(0.4, 0, (((i * 9 - t * SPEED) % 45) + 45) % 45 - 38));
+      drift.forEach((d, i) => { d.y -= d.v * dt; if (d.y < -0.2) { d.y = 7; d.x = (Math.random() - 0.5) * 12; } confetti.place(i, d.x + Math.sin(t * 1.7 + d.w) * 0.35, d.y, d.z, 0.8 + 0.5 * Math.abs(Math.sin(t * 4 + d.w))); }); confetti.commit();
+      dust.update(dt);
       titleBarrels.forEach((b, i) => { b.enabled = z[i] > -30 && z[i] < 2.4; b.setLocalPosition(AT[i][0], 0, z[i]); });
       titleCoins.forEach((c, i) => { const cz = 9 - ((t * SPEED + i * 2.2) % 30); c.enabled = true; c.setLocalPosition(-3.5, 1, cz - 3); c.setLocalEulerAngles(0, t * 240 + i * 30, 0); });
     }
@@ -304,9 +332,9 @@ async function build() {
   return {
     show(host: HTMLElement) {
       mount(host); world.enabled = on = fresh = true;
-      app.scene.ambientLight = new Color(0.5, 0.45, 0.7); const f = app.scene.fog; f.type = 'linear'; f.color = new Color(1, 0.62, 0.82); f.start = 24; f.end = 85; app.autoRender = true;
+      app.scene.ambientLight = new Color(0.4, 0.36, 0.58); const f = app.scene.fog; f.type = 'linear'; f.color = new Color(1, 0.62, 0.82); f.start = 24; f.end = 85; app.autoRender = true;
       // Bloom on the big picture, so what glows really glows (not on a device that already had to go lean).
-      if (effects.on && !pace.lean) { if (!frame) { frame = new CameraFrame(app, camera.camera as never); frame.rendering.toneMapping = TONEMAP_LINEAR; frame.rendering.samples = 1; frame.bloom.intensity = 0.045; frame.bloom.blurLevel = 6; frame.vignette.intensity = 0.3; frame.vignette.inner = 0.6; frame.vignette.outer = 1.4; } frame.enabled = true; frame.update(); }
+      if (effects.on && !pace.lean) { if (!frame) { frame = new CameraFrame(app, camera.camera as never); frame.rendering.toneMapping = TONEMAP_LINEAR; frame.rendering.samples = 4; frame.bloom.intensity = 0.045; frame.bloom.blurLevel = 6; frame.vignette.intensity = 0.3; frame.vignette.inner = 0.6; frame.vignette.outer = 1.4; } frame.enabled = true; frame.update(); }
     },
     hide() { if (!on) return; on = world.enabled = false; app.autoRender = false; if (frame) { frame.enabled = false; frame.update(); } unmount(); },
     set(next: Mood) { if (next.shot !== mood.shot || next.winner !== mood.winner) since = 0; mood = next; },

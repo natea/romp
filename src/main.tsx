@@ -66,11 +66,22 @@ function World({ mood }: { mood: Mood }) {
   useEffect(() => api.current?.set(mood), [JSON.stringify(mood)]); // eslint-disable-line react-hooks/exhaustive-deps
   return <div className="world" ref={host} />;
 }
-// The game's robot, as a face: what a player is on every menu.
-const Bot = ({ tone }: { tone: string }) => (
-  <svg className="bot" viewBox="0 0 40 40"><line x1="20" y1="3" x2="20" y2="9" stroke="#1b1145" strokeWidth="3" /><circle cx="20" cy="4" r="3.2" fill="#ffd93d" stroke="#1b1145" strokeWidth="2" />
-    <rect x="4" y="9" width="32" height="27" rx="10" fill={tone} stroke="#1b1145" strokeWidth="3" /><rect x="9" y="15" width="22" height="13" rx="6" fill="#1b1145" /><circle cx="15" cy="21.5" r="2.8" fill="#7df9ff" /><circle cx="25" cy="21.5" r="2.8" fill="#7df9ff" /></svg>
-);
+// The player's runner, as a face: player 1 is the girl with the buns and headphones, player 2 the boy with round glasses
+// (the same two kids who run in the games), on a badge in the player's colour.
+const KID_FACES = [
+  { skin: '#e8875a', hair: '#5d5a8c', extra: <><rect x="5" y="15" width="5" height="10" rx="2" fill="#ff8a3d" stroke="#1b1145" strokeWidth="2" /><rect x="30" y="15" width="5" height="10" rx="2" fill="#ff8a3d" stroke="#1b1145" strokeWidth="2" /><circle cx="12" cy="7" r="4.5" fill="#5d5a8c" stroke="#1b1145" strokeWidth="2" /><circle cx="28" cy="7" r="4.5" fill="#5d5a8c" stroke="#1b1145" strokeWidth="2" /></> },
+  { skin: '#8a4b2c', hair: '#2a2433', extra: <><circle cx="15" cy="21" r="4.2" fill="#e9e6ff" fillOpacity="0.85" stroke="#1b1145" strokeWidth="1.6" /><circle cx="25" cy="21" r="4.2" fill="#e9e6ff" fillOpacity="0.85" stroke="#1b1145" strokeWidth="1.6" /><line x1="19.2" y1="21" x2="20.8" y2="21" stroke="#1b1145" strokeWidth="1.6" /></> },
+];
+const Bot = ({ tone, who = 0 }: { tone: string; who?: number }) => {
+  const f = KID_FACES[who % KID_FACES.length];
+  return (
+    <svg className="bot" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18.5" fill={tone} stroke="#1b1145" strokeWidth="2.5" />
+      {who % 2 === 0 && f.extra}
+      <rect x="9" y="10" width="22" height="22" rx="5" fill={f.skin} stroke="#1b1145" strokeWidth="2.2" /><path d="M8.5 17 V12 a4 4 0 0 1 4 -4 h15 a4 4 0 0 1 4 4 v5 q-4 -4 -11.5 -4 t-11.5 4z" fill={f.hair} stroke="#1b1145" strokeWidth="2" />
+      {who % 2 === 0 ? <><path d="M13.5 21 q2 -2.4 4 0" stroke="#1b1145" strokeWidth="2" fill="none" strokeLinecap="round" /><path d="M22.5 21 q2 -2.4 4 0" stroke="#1b1145" strokeWidth="2" fill="none" strokeLinecap="round" /></> : <><circle cx="15" cy="21" r="1.4" fill="#1b1145" /><circle cx="25" cy="21" r="1.4" fill="#1b1145" />{f.extra}</>}
+      <path d="M15.5 26 q4.5 3.6 9 0" stroke="#1b1145" strokeWidth="2" fill="#fff" strokeLinejoin="round" /></svg>
+  );
+};
 
 // Avatar whose ring is the XP bar: it fills toward the next level.
 function Player({ sessions, who, tone }: { sessions: Session[]; who: string; tone: string }) {
@@ -444,9 +455,9 @@ function App() {
           </div>
           <div className="who">
             <div className="seg big">
-              {(['solo', 'together', 'turns'] as Mode[]).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => chooseMode(m)}><span className="bots">{(m === 'solo' ? [0] : [0, 1]).map((k) => <Bot key={k} tone={PLAYER_COLORS[k]} />)}</span>{MODES[m]}</button>)}
+              {(['solo', 'together', 'turns'] as Mode[]).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => chooseMode(m)}><span className="bots">{(m === 'solo' ? [0] : [0, 1]).map((k) => <Bot key={k} who={k} tone={PLAYER_COLORS[k]} />)}</span>{MODES[m]}</button>)}
             </div>
-            <button className="chip players" onClick={() => go({ at: 'players' })}>{slots.map((i) => <span key={i}><Bot tone={PLAYER_COLORS[i]} />{name(i)}</span>)}</button>
+            <button className="chip players" onClick={() => go({ at: 'players' })}>{slots.map((i) => <span key={i}><Bot who={i} tone={PLAYER_COLORS[i]} />{name(i)}</span>)}</button>
           </div>
           {clash && <p className="error center">Pick two different players: press the names.</p>}
         </div>
