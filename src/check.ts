@@ -5,6 +5,7 @@ import { assignSlots, frameClock, handInZone, isAir, isLow, palm, leanOf, limbAn
 import { ACTIONS, KEYS, SIZES, SKILLS, course, cueOf, earOf, puppet } from './duel.ts';
 import { CHORDS, CHORD_TIME, chordEar, chordNotes, chordPrompts, isChord, spellChord } from './chords.ts';
 import { summary, DAY_GOAL } from './stats.ts';
+import { chordOf, clashes, harmonise, safeTones } from './harmony.ts';
 import { STARS, STAGES, BADGES, badgesOf, bestStars, dailyChallenges, levelOf, sessionXp, starGoals, starsFor, unlockedStage, variantOf, xpOf } from './meta.ts';
 
 // A body: shoulders 0.1 apart (camera frame, aspect 1) centred at cx, wrists wherever we put them.
@@ -209,6 +210,26 @@ SKILLS.forEach((_, skill) => KEYS.forEach((key, k) => SIZES.forEach((_, size) =>
   act('jump', 2); assert.ok(height(2.1, false) > 0.25 && height(2.55, false) > 0.99 && height(3.2, true) === 0); assert.equal(b.lane, 1);
   act('duck', 4); assert.equal(height(4.1, false), -1); assert.equal(height(7, true), -1); assert.equal(height(7.1, false), 0); // for as long as it is held
   act('jump', 8); act('duck', 8.2); assert.ok(height(8.3, false) < 0); act('home', 8.4); assert.equal(height(8.5, false), 0); assert.equal(b.lane, 0);
+}
+
+{ // The band under the duel: whatever the musician plays, in any key and at any skill, the band's notes never rub against it.
+  const name = (c: { root: number; tones: number[] }) => `${c.root}:${c.tones.join(',')}`;
+  // In C, single notes: B is G7's third, D♯ the fifth of A♭, B♭ is B♭: a jump or a duck sounds like a big moment, then home.
+  assert.deepEqual(ACTIONS.map((a) => name(harmonise(cueOf(0, 0, 0, a).hand, 0))), ['7:7,11,2,5', '0:0,4,7', '2:2,5,9', '8:8,0,3', '10:10,2,5']);
+  assert.equal(name(harmonise(cueOf(3, 0, 0, 'left').hand, 0)), name(chordOf(7, 'dom7'))); // B D F: the band hears G7
+  assert.equal(name(harmonise(cueOf(3, 0, 0, 'home').hand, 0)), name(chordOf(0, 'maj')));
+  assert.equal(name(harmonise([], 0, 60, chordOf(5, 'maj'))), name(chordOf(5, 'maj'))); // keys up: the band stays where it was
+  for (let skill = 0; skill < SKILLS.length; skill++) for (let k = 0; k < KEYS.length; k++) for (let size = 0; size < SIZES.length; size++) for (const a of ACTIONS) {
+    const hand = cueOf(skill, k, size, a).hand, tonic = (cueOf(0, k, 0, 'home').hand[0]) % 12, c = harmonise(hand, tonic), ok = safeTones(c, hand);
+    assert.ok(ok.length >= 2, `${skill} ${k} ${a}: the band has something to play`);
+    assert.ok(hand.every((h) => c.tones.includes(h % 12)) || skill === 1, `${skill} ${k} ${a}: what is played is in the band's chord`);
+    for (const n of ok) for (const h of hand) assert.ok(!clashes(n, h) || hand.some((x) => x % 12 === n), `${skill} ${k} ${a}`);
+  }
+  // Any fistful of keys at all: still nothing a semitone from a key held, unless that key is held too.
+  for (let trial = 0; trial < 2000; trial++) {
+    const hand = Array.from({ length: 1 + (trial % 5) }, () => 48 + Math.floor(Math.random() * 30)), c = harmonise(hand, trial % 12);
+    for (const n of safeTones(c, hand)) for (const h of hand) assert.ok(!clashes(n, h) || hand.some((x) => x % 12 === n));
+  }
 }
 
 // The public demo must offer only playable games, goals, and attainable badges.

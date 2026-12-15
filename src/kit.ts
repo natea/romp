@@ -3,7 +3,7 @@
 import type { Entity, GraphNode } from 'playcanvas';
 import { cutout, playerCount, players, sim, tuning, wantCutout } from './pose.ts';
 import { CUT } from './cut.ts';
-import { blip, say, sfx, whoosh } from './audio.ts';
+import { blip, chime, say, sfx, whoosh } from './audio.ts';
 import { chordEar, chordNotes, chordPrompts, type ChordState } from './chords.ts';
 import { midi, onNotes } from './midi.ts';
 import { BODY_JOINTS, H, W, bodyLook, cutoutLook, feedUnit, flat, glowLook, instanced, node, mirrorOn, refreshCutouts, ribbon, shapes, show, trailLook, type Scene, type View } from './engine.ts';
@@ -97,10 +97,11 @@ export function chordQuest({ hud, stage, cleanup }: Pick<Game, 'hud' | 'stage' |
 }
 export const comboText = (combo: number) => (combo >= 5 ? `Combo ×${combo}` : '');
 
-// Rising pitch with the combo is the oldest trick in the book, and it works: a sample for body, a blip for the climb.
+// Rising pitch with the combo is the oldest trick in the book, and it works: a sample for body, and a chime for the climb
+// that walks up the chord the band is playing, so a streak sounds like a tune on top of the music.
 export function hitSound(family: string, combo = 0, vol = 0.8) {
   sfx(family, { vol, rate: 1 + Math.min(combo, 12) * 0.03 });
-  if (combo >= 3) blip(440 * 2 ** (Math.min(combo, 24) / 12), 0.07, 'triangle', undefined, 0.06);
+  if (combo >= 3) chime(Math.min(combo, 24) - 3);
 }
 
 // The line down the middle when two play side by side.

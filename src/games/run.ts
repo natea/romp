@@ -8,6 +8,7 @@ import { hardness } from '../meta.ts';
 import { ACTIONS, DUEL_ROUND, KEYS, LANE_OF, SIZES, course, cueOf, earOf, gapOf, points, puppet, speedOf, type Action, type Row } from '../duel.ts';
 import { APART, LEAD, highway, type Coming } from '../highway.ts';
 import { midi, onNotes } from '../midi.ts';
+import { pitch } from '../chords.ts';
 import { node } from '../engine.ts';
 import { FAR, LANE, makeWorld, type Kind } from '../world.ts';
 import { chordQuest, hitSound, music, round, say, scoreHud, sfx, type Game } from '../kit.ts';
@@ -40,7 +41,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
     if (duel) onEnd(d.scores, [[`Cleared ${d.cleared} of ${d.faced}`], [`${way.c.right} of ${way.c.asked} at the piano`, duel.roam || skill === 1 ? `Reached ${stepName()}` : ''].filter(Boolean)]);
     else onEnd(g.scores.slice(0, n).map(Math.round), g.scores.slice(0, n).map(() => [chords!.note()].filter(Boolean)));
   });
-  music.start('run', undefined, duel ? 0.2 : 0.3); // in a duel only the drums: the harmony is the musician's
+  music.start(duel ? 'duel' : 'run', undefined, 0.3); // in a duel the band follows the musician: their notes choose its chords
 
   // ---- Chord Duel ----
   const skill = duel?.skill ?? 0, way = course(duel?.level ?? 0, skill, duel?.roam), ear = earOf(skill), hands = puppet();
@@ -73,6 +74,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
     const [now] = way.upcoming(), { key, size } = now;
     if (now.steps !== d.steps) { hud.banner(key !== d.key ? `Key of ${KEYS[key].home}!` : size !== d.size ? `${SIZES[size]}!` : 'Faster!', 1500); sfx('powerUp', { vol: 0.6 }); }
     Object.assign(d, { key, size, steps: now.steps });
+    music.key(pitch(KEYS[key].home)); music.intensity(0.3 + Math.min(6, d.row[1]) * 0.12); music.expect(midi.name ? cue(now.action).hand : []); // the band: in this key, lifting with the pianist's streak, with room for what comes next
     // Done means played, and in time: a lane as soon as it is shown (and while it is held), a jump or a duck close to the obstacle.
     const z = things[1].find((x) => x.row === now)?.z ?? FAR, left = -z / speed, lane = LANE_OF[now.action], row = now as Coming['row'], was = !!row.done;
     if (lane !== undefined) row.done = hands.b.lane === lane && (was || played === now.action);

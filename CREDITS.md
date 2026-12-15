@@ -1,6 +1,6 @@
 # Credits
 
-Everything under `public/assets/` is **CC0 (public domain)** — no attribution required, given anyway.
+Everything under `public/assets/` is **CC0 (public domain)**, except the piano samples (CC-BY 3.0, credited below).
 
 | What | From | Licence |
 | --- | --- | --- |
@@ -11,11 +11,13 @@ Everything under `public/assets/` is **CC0 (public domain)** — no attribution 
 | `voice/` announcer | [Kenney — Voiceover Pack](https://kenney.nl/assets/voiceover-pack) (Female) | CC0 |
 | `jingles/` | [Kenney — Music Jingles](https://kenney.nl/assets/music-jingles) | CC0 |
 | `people/` the runners (sprint, jump, fall, crouch) | [Kenney — Mini Characters](https://kenney.nl/assets/mini-characters) | CC0 |
+| `piano/` the grand piano | [Salamander Grand Piano V3](https://archive.org/details/SalamanderGrandPianoV3) by Alexander Holm (via [sfzinstruments](https://github.com/sfzinstruments/SalamanderGrandPiano)), trimmed and re-encoded by `tools/sound/piano.mjs` | CC-BY 3.0 |
+| `band/` drums, bass, keys, strings, mallets, crowd | Made in code by `tools/sound/band.mjs` | CC0 |
 | `robot.glb` (RobotExpressive) | Tomás Laulhé, modified by Don McCurdy — via the three.js examples | CC0 |
 
 | `public/fonts/fredoka.woff2` | [Fredoka](https://fonts.google.com/specimen/Fredoka) — Milena Brandão, Hafontia | SIL Open Font Licence 1.1 |
 
-The music is not a recording: it is generated live by `src/audio.ts`.
+The music is not a recording: it is arranged live by `src/audio.ts` from the band's instruments, and in Chord Duel it follows the pianist (`src/harmony.ts`).
 
 Models: MediaPipe pose_landmarker (lite, full) and hand_landmarker — Google, Apache 2.0.
 

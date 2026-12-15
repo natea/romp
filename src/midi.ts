@@ -1,7 +1,7 @@
 // The MIDI piano (WEBMIDI.js): which keys are down right now, on any connected keyboard and any channel, and their sound.
 // Keyboards may come and go at any time. Nothing here touches React; the piano and the menus subscribe.
 import type { Input } from 'webmidi';
-import { pianoDown, pianoUp } from './audio.ts';
+import { loadPiano, pianoDown, pianoPedal, pianoUp } from './audio.ts';
 
 type Status = 'off' | 'asking' | 'ready' | 'blocked' | 'unsupported';
 export const midi = { status: 'off' as Status, name: '', held: new Set<number>() }; // name: '' = no keyboard connected
@@ -30,13 +30,15 @@ export async function connectMidi() {
         wired.add(input);
         input.addListener('noteon', (e) => press(e.note.number, e.note.attack));
         input.addListener('noteoff', (e) => release(e.note.number));
+        input.addListener('controlchange', (e) => { if (e.controller.number === 64) pianoPedal((e.rawValue ?? 0) >= 64); }); // the sustain pedal
       }
       midi.name = inputs.map((input) => input.name).join(', ');
+      if (inputs.length) void loadPiano(); // the grand piano's samples, only for those who have a piano
       tell(statusFns);
     };
     await WebMidi.enable();
     WebMidi.addListener('connected', sync);
-    WebMidi.addListener('disconnected', () => { [...midi.held].forEach(release); sync(); }); // its note-offs will never come
+    WebMidi.addListener('disconnected', () => { [...midi.held].forEach(release); pianoPedal(false); sync(); }); // its note-offs will never come
     sync();
     become('ready');
   } catch (err) {
