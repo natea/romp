@@ -189,7 +189,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
     world.drive(move, g.dist, dt);
     const rush = Math.min(1, Math.max(0, t / ROUND) * 0.9 + (hard - 1) * 0.15); // how far into its top speed this run is
     crew.after(dt, { move, speed, dist: g.dist, rush });
-    if (duel) { const cam = scene.camera; cam.setPosition(DUEL_CAM.x, DUEL_CAM.y + Math.sin(g.dist * 0.9) * 0.03, DUEL_CAM.z); cam.lookAt(DUEL_CAM.x, DUEL_CAM.look, -12); cam.camera!.fov = 55; cam.camera!.nearClip = 5; } // nothing within 5 m of the lens (the keys are 6 m away): flags and crates passing over or beside it are never seen up close
+    if (duel) { const cam = scene.camera; cam.setPosition(DUEL_CAM.x, DUEL_CAM.y + Math.sin(g.dist * 0.9) * 0.03, DUEL_CAM.z); cam.lookAt(DUEL_CAM.x, DUEL_CAM.look, -12); cam.camera!.fov = 55 - road!.kick() * 3.5; cam.camera!.nearClip = 5; } // nothing within 5 m of the lens (the keys are 6 m away): flags and crates passing over or beside it are never seen up close
     if (duel) {
       // The race: a crown on the leader, the tug of war under the clock, and a shout when the lead changes hands.
       const [a, b] = d.scores, lead = a > b ? 0 : b > a ? 1 : d.lead, crown = (p: number) => (a !== b && lead === p ? '👑 ' : '');
