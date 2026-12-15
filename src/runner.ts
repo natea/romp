@@ -30,8 +30,10 @@ const WEAR: [Cell[], Cell[]][] = [
   [[[9, 8, 4, '#5dff9b', '#00b86b'], [1, 4, 4, '#ffe14a', '#ff9d0a']], [[5, 12, 4, '#ffe14a', '#ffb703']]],
 ];
 const SCARF = ['#ffd21f', '#ff7a1a'];
-const LINES = ['#eef0ff', '#e9fff4'];
-const TALL = 2.0, LINE = 1.075;
+const LINES = ['#1d1650', '#0b3b34'];
+// The models are toddlers: half of them is head. Stretched into kids who can sprint: longer legs and back, longer arms, a smaller head.
+const LEG = 1.75, BACK = 1.2, ARM = 1.2, HEAD = 0.66, HIP = 0.18;
+const TALL = 2.0, LINE = 1.05;
 // Alone, the kid turns a touch toward the camera (which stands off to the right), so a face and an arm show past the hair.
 const FACE = [10, 0];
 
@@ -48,15 +50,14 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
   const { n, lane, far, trackX, high } = o, kids = await Promise.all(Array.from({ length: n }, (_, p) => instantiate(PEOPLE[p % PEOPLE.length]))), shells = await Promise.all(Array.from({ length: n }, (_, p) => instantiate(PEOPLE[p % PEOPLE.length])));
   const bursts = makeBursts(scene.root), dark = shade(), hurt = [0, 0];
   const puff = (x: number, y: number, z: number, hex: string, count: number, speed: number, size = 1.7) => bursts.burst(x, y, z, hex, count, speed, size);
-  // Speed lines: long pale streaks lying along the way you run, most of them racing down both edges of the road, the rest in
-  // the air beside it (never across the lanes you are reading). They lie flat: the whole set is tipped over, so y is -z in there.
-  const STREAKS = 34, air = instanced(scene.root, shapes.quad(0.12, 4), STREAKS, 0.5), out = (n === 1 ? 0 : 4.2) + lane * 1.5;
-  const strew = (i: number) => (i % 3 ? { x: (i % 2 ? -1 : 1) * (out + 0.35 + Math.random() * 0.7), y: 0.12 + Math.random() * 0.5 } : { x: (i % 2 ? -1 : 1) * (out + 1.2 + Math.random() * 4), y: 1 + Math.random() * 4 });
+  // Speed lines: long pale streaks lying along the way you run, racing down both edges of the road (never across the lanes you are reading). They lie flat: the whole set is tipped over, so y is -z in there.
+  const STREAKS = 22, air = instanced(scene.root, shapes.quad(0.12, 4), STREAKS, 0.5), out = (n === 1 ? 0 : 4.2) + lane * 1.5;
+  const strew = (i: number) => ({ x: (i % 2 ? -1 : 1) * (out - 0.1 + Math.random() * 0.75), y: 0.07 });
   const wind = Array.from({ length: STREAKS }, (_, i) => { air.paint(i, '#ffffff'); return { ...strew(i), z: far * Math.random() }; });
   air.entity.setLocalEulerAngles(-90, 0, 0);
 
   // A skinned model each, with its own animation state: sprint loops, the rest are poses it blends into in a few frames.
-  const bubbleMesh = shapes.sphere(1.5, 16), bubbleLook = flat('#fbcfe8', { opacity: 0.14 }), ringMesh = shapes.ring(0.58, 0.8, 40);
+  const bubbleMesh = shapes.sphere(1.5, 16), bubbleLook = flat('#fbcfe8', { opacity: 0.14 }), ringMesh = shapes.ring(0.62, 0.76, 40);
   const starMesh = shapes.quad(2, 2), starLook = glowLook('#fde047', 1), flashLook = glowLook('#fff7c2', 1);
   const clothMesh = shapes.box(0.2, 0.05, 0.24), wrapMesh = shapes.cylinder(0.29, 0.13, 10), hang = new Quat(), swing = new Quat();
   const runners = kids.map(({ entity: model, asset }, p) => {
@@ -74,9 +75,9 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     });
     for (const name of MOVES) anim.assignAnimation(name, tracks.find((track) => track.name === name)!);
     // Readable from across a room: the kid is lit a little from within so the side away from the sun never goes muddy,
-    // and wears a thick pale outline (the ring under them carries the player colour) — a second copy of them, a touch bigger, drawn inside-out in
+    // and wears a thin dark outline (the ring under them carries the player colour) — a second copy of them, a touch bigger, drawn inside-out in
     // one flat colour, moving in step. Cartoon games do exactly this, and it is what makes a small figure pop off a busy street.
-    for (const mi of meshes) { const was = mi.material as StandardMaterial, m = own(was.clone()); m.diffuseMap = dressed(was.diffuseMap!, WEAR[p % WEAR.length][mi.node.name.startsWith('head') ? 1 : 0]); m.emissiveMap = m.diffuseMap; m.emissive = color('#ffffff'); m.emissiveIntensity = 0.42; m.update(); mi.material = m; }
+    for (const mi of meshes) { const was = mi.material as StandardMaterial, m = own(was.clone()); m.diffuseMap = dressed(was.diffuseMap!, WEAR[p % WEAR.length][mi.node.name.startsWith('head') ? 1 : 0]); m.emissiveMap = m.diffuseMap; m.emissive = color('#ffffff'); m.emissiveIntensity = 0.5; m.update(); mi.material = m; }
     const line = flat(LINES[p]); line.cull = CULLFACE_FRONT; line.update();
     const shell = shells[p].entity, rim = node(body, undefined, undefined, [0, TALL / 2, 0]);
     rim.setLocalScale(LINE, LINE, LINE);
@@ -88,7 +89,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     echo.loadStateGraph({ layers: [{ name: 'base', states: [{ name: 'START' }, ...MOVES.map((name) => ({ name, speed: 1, loop: name !== 'jump' && name !== 'die' }))], transitions: [{ from: 'START', to: 'sprint', time: 0, priority: 0 }] }], parameters: {} });
     for (const name of MOVES) echo.assignAnimation(name, tracks.find((track) => track.name === name)!);
     // Their own colour, on the road under their feet: a glowing ring that rides with them (and shrinks with the shadow when they jump).
-    const ring = node(scene.root, ringMesh, flat(PLAYER_COLORS[p], { opacity: 0.9 }), [0, 0.06, 0]);
+    const ring = node(scene.root, ringMesh, flat(PLAYER_COLORS[p], { opacity: 0.6 }), [0, 0.06, 0]);
     ring.setLocalEulerAngles(-90, 0, 0);
     // A shockwave of their colour across the road when they beat something.
     const wave = node(scene.root, ringMesh, flat(PLAYER_COLORS[p], { opacity: 0.8 }), [0, 0.08, 0]); wave.setLocalEulerAngles(-90, 0, 0); wave.enabled = false;
@@ -98,8 +99,13 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     const bubble = node(holder, bubbleMesh, bubbleLook, [0, 1.1, 0]), shadow = node(scene.root, dark.mesh, dark.look, [0, 0.04, 0]);
     // A scarf in a colour of their own, streaming out behind: the one part of a runner that never stops moving.
     const cloth = lit(SCARF[p % SCARF.length], { emissive: SCARF[p % SCARF.length], glow: 0.45 }), scarf: Entity[] = [];
-    node(body, wrapMesh, cloth, [0, TALL * 0.475, 0]);
-    for (let i = 0; i < 5; i++) { const e = node(scarf[i - 1] ?? body, undefined, undefined, i ? [0, 0, 0.21] : [0.2, TALL * 0.5, 0.2]); node(e, clothMesh, cloth, [0, 0, 0.11]); scarf.push(e); }
+    node(body, wrapMesh, cloth, [0, TALL * 0.68, -0.04]);
+    for (let i = 0; i < 5; i++) { const e = node(scarf[i - 1] ?? body, undefined, undefined, i ? [0, 0, 0.21] : [0.12, TALL * 0.76, 0.1]); node(e, clothMesh, cloth, [0, 0, 0.11]); scarf.push(e); }
+    for (const e of [model, shell]) {
+      e.translateLocal(0, HIP * (LEG - 1) * k, 0);
+      for (const s of ['left', 'right']) { e.findByName(`leg-${s}`)!.setLocalScale(1, LEG, 1); e.findByName(`arm-${s}`)!.setLocalScale(ARM, 1, 1); }
+      e.findByName('torso')!.setLocalScale(1, BACK, 1); e.findByName('head')!.setLocalScale(HEAD, HEAD / BACK, HEAD);
+    }
     const limbs = [model, shell].map((e) => ['left', 'right'].map((s) => [e.findByName(`leg-${s}`)!, e.findByName(`arm-${s}`)!]));
     return { limbs, scarf, holder, echo, wave, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, bob: 0, pulse: 0, slide: 0, boom: 0, airTime: 0, stride: 0, flash: 0, twirl: 0 }; // twirl: 1 → 0, one full turn on the spot
   });
@@ -131,7 +137,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       if (R.airTime > 0.12 && up > 0.9 && !R.flipping && R.knock === 0) R.flipping = true;
       if (R.flipping) { R.flip = Math.min(1, R.flip + dt * 2.6); if (R.flip >= 1 || up < 0.05) { R.flipping = false; R.flip = 0; } }
       // Little puffs of dust from the feet at every stride, so the road feels like ground and the speed shows.
-      if (up < 0.05 && R.now === 'sprint' && pl.present && t >= 0 && (R.stride -= dt) < 0) { R.stride = 0.25 * 13 / Math.max(8, speed); puff(at(p) + (Math.random() - 0.5) * 0.4, 0.08, 0.5, '#f1efe9', 2, 1.5); }
+      if (up < 0.05 && R.now === 'sprint' && pl.present && t >= 0 && (R.stride -= dt) < 0) { R.stride = 0.25 * 13 / Math.max(8, speed); puff(at(p) + (Math.random() - 0.5) * 0.4, 0.08, 0.9, '#e4dfe6', 2, 1.6, 1.1); }
       R.flash = Math.max(0, R.flash - dt * 4);
       if (show(R.glow, R.flash > 0.02)) { const k = 0.6 + (1 - R.flash) * 1.4; R.glow.setLocalScale(k, k, 1); glowAs(R.glow, '#fff7c2', R.flash); }
       R.squash = Math.max(0, R.squash - dt * 5); R.stretch = Math.max(0, R.stretch - dt * 4);
@@ -177,7 +183,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
         arm.setLocalRotation(hang.slerp(arm.getLocalRotation(), swing, R.bob));
       });
       const flow = pace * 0.5 + 0.5, climb = air ? Math.max(-38, Math.min(38, pl.liftV * 12)) : 0;
-      for (const [i, e] of R.scarf.entries()) e.setLocalEulerAngles((i ? 0 : -14) + climb / 5 + Math.sin(t * 17 - i * 1.15) * (6 + i * 3) * flow, Math.max(-14, Math.min(14, -vx * 1.6)) + Math.sin(t * 11 - i * 0.9) * 9 + (i ? 0 : 48), 0);
+      for (const [i, e] of R.scarf.entries()) e.setLocalEulerAngles((i ? 0 : -20) + climb / 5 + Math.sin(t * 17 - i * 1.15) * (6 + i * 3) * flow, Math.max(-14, Math.min(14, -vx * 1.6)) + Math.sin(t * 11 - i * 0.9) * 9 + (i ? 0 : 48), 0);
       R.echo.speed = R.anim.speed = R.now === 'sprint' ? speed / 13 : 1;
       return Math.round(R.x / lane);
     },
