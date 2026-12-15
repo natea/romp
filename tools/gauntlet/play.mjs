@@ -95,7 +95,7 @@ if (scene === 'menus') {
   await players(0.1); await go(); await p.waitForTimeout(6000); await p.keyboard.press('Escape'); await p.waitForTimeout(500); await still('7-paused'); await p.click('text=Keep playing'); await p.waitForFunction(() => !document.querySelector('.stage'), null, { timeout: 110000 }); await p.waitForTimeout(600); await still('8-results-arriving'); menuFrames.results = await frameTimes(3500); await still('9-results');
   execFileSync('sh', ['-c', `ffmpeg -v error -y -pattern_type glob -i '${out}/?-*.png' -vf scale=640:-1,tile=4x3 -frames:v 1 ${out}/sheet.jpg`]);
 } else if (scene === 'smoke') {
-  for (const g of ['duel', 'run', 'slice']) { await open(); await p.evaluate(() => { window.T0 = performance.now(); }); await players(0); await brief(g); await go(); await p.waitForTimeout(9000); stats[g] = await p.evaluate(() => ({ events: seen.length, scores: [...document.querySelectorAll('.hud.score')].map((e) => e.textContent) })); await still(g); if (!stats[g].events) errors.push(`${g}: the players never found anything to do (are __run / __slice still there?)`); }
+  for (const g of ['duel', 'run', 'run2', 'slice']) { await open(); await p.evaluate(() => { window.T0 = performance.now(); }); await players(0); await brief(g); await go(); await p.waitForTimeout(9000); stats[g] = await p.evaluate(() => ({ events: seen.length, scores: [...document.querySelectorAll('.hud.score')].map((e) => e.textContent) })); await still(g); if (!stats[g].events) errors.push(`${g}: the players never found anything to do (are __run / __slice still there?)`); }
 } else {
   await open(); await brief(scene); if (!webcam) await players(+opt('miss', 0.05));
   const grab = p.evaluate(async (ms) => {

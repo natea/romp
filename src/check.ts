@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { assignSlots, frameClock, standingY, handInZone, isAir, isLow, palm, leanOf, limbAngles, OneEuro, poseMatch, tuning } from './pose.ts';
 import { ACTIONS, KEYS, SIZES, SKILLS, beatClock, beatsOf, course, cueOf, earOf, gapOf, puppet } from './duel.ts';
 import { CHORDS, CHORD_TIME, chordEar, chordNotes, chordPrompts, isChord, spellChord } from './chords.ts';
+import { CLEAR, audit, lensOf, nearest, overheadAt, roomAt } from './clear.ts';
 import { summary, DAY_GOAL } from './stats.ts';
 import { chordOf, clashes, harmonise, safeTones } from './harmony.ts';
 import { STARS, STAGES, BADGES, badgesOf, bestStars, dailyChallenges, levelOf, sessionXp, starGoals, starsFor, unlockedStage, variantOf, xpOf } from './meta.ts';
@@ -278,3 +279,15 @@ for (let day = 1; day <= 366; day++) {
 }
 
 console.log('ok');
+
+// The clear corridor: what slides past the camera leaves the picture while it is still far from the lens.
+{
+  const lens = lensOf({ position: [0, 6, 10], lookAt: [0, 0, -16], fov: 55 });
+  assert.equal(nearest(lens, 0, 6), 0); // straight at the lens: it would go through it
+  assert.ok(nearest(lens, 12, 3) > nearest(lens, 8, 3) && nearest(lens, 8, 3) > nearest(lens, 4, 3)); // further out, gone sooner
+  const x = roomAt(lens, 1, 9), over = overheadAt(lens);
+  assert.ok(nearest(lens, x, 5) >= CLEAR && nearest(lens, 0, over) >= CLEAR && nearest(lens, 0, over - 1) < CLEAR);
+  assert.equal(audit(lens, [x + 0.1, 2, 0, 0, over + 0.1, 0]), undefined);
+  assert.ok(audit(lens, [x + 0.1, 2, 0, 3, 5, 0])!.x === 3);
+  assert.ok(audit(lens, [0, over + 1, 0], CLEAR, { half: 3, low: 2.5 })); // nothing at all may hang behind a duel's race bar
+}

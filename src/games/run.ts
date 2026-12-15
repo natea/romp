@@ -9,13 +9,13 @@ import { ACTIONS, DUEL_ROUND, KEYS, beatClock, beatsOf, LANE_OF, SIZES, course, 
 import { APART, LEAD, highway, type Coming } from '../highway.ts';
 import { midi, onNotes } from '../midi.ts';
 import { pitch } from '../chords.ts';
-import { node, part } from '../engine.ts';
+import { node, type View } from '../engine.ts';
 import { FAR, LANE, makeWorld, type Kind } from '../world.ts';
 import { audio, chordQuest, hitSound, music, round, say, scoreHud, sfx, type Game } from '../kit.ts';
 import { cast, view, type Body } from '../runner.ts'; // the runners themselves, the camera and every effect
 export { view };
 // In Chord Duel the camera stands a little further back and higher, so the musician's piano fits in front of their runner.
-const DUEL_CAM = { x: 0.35, y: 4.6, z: 10.6, look: 0.35 };
+const DUEL_CAM = { x: 0.35, y: 4.6, z: 10.6, look: 0.35 }, DUEL_VIEW: View = { ...view, position: [DUEL_CAM.x, DUEL_CAM.y, DUEL_CAM.z], lookAt: [DUEL_CAM.x, DUEL_CAM.look, -12] };
 
 const ROUND = 75, WINDOW = 1.1, POWER_TIME = 8, DEG = 180 / Math.PI;
 // `obj` moves down the track; `parts` are what is inside it (the five coins of a row, or the one power-up that spins).
@@ -29,8 +29,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
   const trackX = (p: number) => (n === 1 ? 0 : (p - 0.5) * 8.4);
   // The places, obstacles and coins are in world.ts; this file is the runners and the rules.
   const root = node(scene.root);
-  const [{ build, world }, crew] = await Promise.all([makeWorld({ scene, root, n, stage, trackX, view, horizon: duel ? 0.683 : undefined }), cast(scene, hud, { n, lane: LANE, far: FAR, trackX, high: duel ? 2.4 : 3.2 })]);
-  if (!duel) part(n === 1 ? 3.2 : 7.4, 1); // the street parts around the chase camera (the duel's camera has its own rule)
+  const [{ build, world }, crew] = await Promise.all([makeWorld({ scene, root, n, stage, trackX, view: duel ? DUEL_VIEW : view, horizon: duel ? 0.683 : undefined }), cast(scene, hud, { n, lane: LANE, far: FAR, trackX, high: duel ? 2.4 : 3.2 })]);
   const things: Thing[][] = Array.from({ length: n }, () => []), { runners } = crew;
 
   const length = duel ? DUEL_ROUND : ROUND;
