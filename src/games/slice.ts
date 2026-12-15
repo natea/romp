@@ -71,6 +71,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     FRUIT.map((f) => makeFruit(f.url, R * f.size)), makeBomb(R * 1.8), fitted('/assets/kit/star.glb', R * 1.8), fitted('/assets/food/banana.glb', R * 2.4),
   ]);
   backdrop(scene, 'dojo');
+  document.querySelector('.stage')?.classList.add('slice', ...(rules.lives ? ['lives'] : [])); // the HUD's Slice look (ui.css)
   const juice = makeJuice(scene.root), insides = FRUIT.map((f) => fleshLook(f));
   const haloMesh = shapes.ring(1.05, 1.3, 40), haloLook = flat('#ffffff', { opacity: 0.85 });
   const add = (e: Entity) => { scene.root.addChild(e); e.enabled = false; return e; };
@@ -101,6 +102,13 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     power: { frenzy: [0, 0], double: [0, 0], freeze: [0, 0] } as Record<Power, number[]>, powersLeft: 3, twist: '', lastCut: [-9, -9], lastCrit: [-9, -9], over: false, finale: false,
     chain: [0, 1, 2, 3].map(() => ({ n: 0, until: 0, x: 0, y: 0 })), // per hand: fruit cut in one continuous swing
     inside: [0, 1, 2, 3].map(() => false), burst: -1,
+  };
+  // One big word at a time near a spot: a bigger moment replaces a smaller one, and a word never lands on another.
+  let said = { t: -9, rank: 0, x: 0, y: 0 };
+  const word = (rank: number, x: number, y: number, text: string, color: string, size: number, t: number) => {
+    const close = t - said.t < 0.6 && Math.hypot(x - said.x, y - said.y) < 4;
+    if (close && rank <= said.rank) return;
+    hud.pop(x, close ? said.y + 1.3 : y, text, color, 0, size); said = { t, rank, x, y: close ? said.y + 1.3 : y };
   };
   const blade = blades(scene.root, Array.from({ length: n * 2 }, (_, i) => PLAYER_COLORS[i >> 1]));
   const hands = makeHands(scene, n, undefined, undefined, undefined, 0.55), bursts = makeBursts(scene.root), passed = bestLine(hud, best), chords = chordQuest({ hud, stage, cleanup }, length, 5);
@@ -202,7 +210,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
         pc.state = 'off'; g.combo[p] = 0; g.assist[p] = Math.min(1, g.assist[p] + 0.15);
         if (rules.lives) lose(pc.x); else g.scores[own] = Math.max(0, g.scores[own] - 5);
         sfx('impactPlate_heavy'); sfx('lowDown', { vol: 0.6 }); hud.flash('#ef4444'); hud.shake(1.5); juice.blast(pc.x, pc.y, R * 0.9);
-        if (!rules.lives) hud.pop(pc.x, pc.y, '−5', '#ef4444');
+        if (!rules.lives) word(4, pc.x, pc.y, '−5', '#ef4444', 1.6, t);
         return;
       }
       if (pc.kind === 'power') {
@@ -214,12 +222,12 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
       }
       const points = (pc.kind === 'star' ? 5 : 1) * (storm ? 2 : 1) + (crit ? 1 : 0) + Math.floor(++g.combo[p] / 5);
       award(p, points);
-      if (g.combo[p] % 10 === 0) { hud.pop(pc.x, pc.y + 1.2, `${g.combo[p]} in a row!`, '#a3e635', 0, 2); hud.shake(0.5); }
+      if (g.combo[p] % 10 === 0) { word(3, pc.x, pc.y + 1.2, `${g.combo[p]} in a row!`, '#a3e635', 2, t); hud.shake(0.5); }
       g.cut[p]++; g.bestCombo[p] = Math.max(g.bestCombo[p], g.combo[p]); g.assist[p] = Math.max(0, g.assist[p] - 0.04);
       hitSound(pc.kind === 'star' ? 'powerUp' : crit ? 'impactPunch_heavy' : 'impactSoft_heavy', g.combo[p], crit ? 0.9 : 0.7);
       // (No hit-stop on ordinary cuts or criticals: a fast player lands several a second, and the game stuttered.
       // The clock only catches its breath for the rare things — a star, a power-up, a bomb, the melon going off.)
-      if (crit) { g.crits[p]++; if (t - g.lastCrit[p] > 0.5) hud.pop(pc.x, pc.y + 0.6, 'Critical!', '#ffb020', 0, 1.5); g.lastCrit[p] = t; } // one word per swing, not a pile of them
+      if (crit) { g.crits[p]++; if (t - g.lastCrit[p] > 0.5) word(1, pc.x, pc.y + 0.6, 'Critical!', '#ffb020', 1.5, t); g.lastCrit[p] = t; } // one word per swing, not a pile of them
       if (pc.kind === 'star') hitStop(70);
       // One swing, several fruit: the chain stays open for a moment after each cut and pays when it closes.
       const chain = g.chain[i];
@@ -244,7 +252,7 @@ export default async function slice({ n, stage, mode, team, best, onEnd, hud, sc
     at.forEach((h, i) => {
       const chain = g.chain[i];
       if (chain.n && t >= chain.until) { // the swing is over: pay the chain
-        if (chain.n >= 3) { award(h.p, chain.n); g.bestSlash[h.p] = Math.max(g.bestSlash[h.p], chain.n); hud.pop(chain.x, chain.y + 0.9, `${chain.n} Fruit Combo +${chain.n}`, chain.n >= 5 ? '#ff4fd8' : '#ffe14d', 0, 1.8 + Math.min(0.8, (chain.n - 3) * 0.2)); hud.shake(0.35 + Math.min(0.6, (chain.n - 3) * 0.15)); hud.flash('#fff3c4'); sfx('confirmation', { vol: 0.6 }); }
+        if (chain.n >= 3) { award(h.p, chain.n); g.bestSlash[h.p] = Math.max(g.bestSlash[h.p], chain.n); word(2, chain.x, chain.y + 0.9, `${chain.n} Fruit Combo +${chain.n}`, chain.n >= 5 ? '#ff4fd8' : '#ffe14d', 1.8 + Math.min(0.8, (chain.n - 3) * 0.2), t); hud.shake(0.35 + Math.min(0.6, (chain.n - 3) * 0.15)); hud.flash('#fff3c4'); sfx('confirmation', { vol: 0.6 }); }
         chain.n = 0;
       }
       if (t < 0 || ending || !h.on || h.speed < SLICE_SPEED) return;

@@ -167,6 +167,14 @@ th { color: var(--ink-dim); font-weight: 500; font-size: 1rem; } td.lead, .lead 
 .hud.p1, .hud.score.solo { left: 2rem; --tone: var(--p1); } .hud.p2 { right: 2rem; --tone: var(--p2); }
 .hud.banner { paint-order: stroke fill; -webkit-text-stroke: 0.6rem rgba(20, 9, 58, 0.9); top: 27%; left: 50%; transform: translateX(-50%); font-size: 4.4rem; line-height: 1.1; white-space: nowrap; color: var(--yellow); text-shadow: 0 0.35rem 0 rgba(0, 0, 0, 0.45), 0 0 2.5rem rgba(255, 225, 77, 0.55); }
 .hud.score.team { left: 2rem; --tone: var(--yellow); }
+/* Slice: a TV-sized score and clock that say what they are. */
+.stage.slice .hud.score { font-size: 4.2rem; line-height: 1; padding: 0.5rem 1.6rem 0.6rem; border-radius: 1.4rem; color: var(--yellow); border-color: var(--yellow); background: rgba(18, 10, 46, 0.82); paint-order: stroke fill; -webkit-text-stroke: 0.3rem rgba(20, 9, 58, 0.9); text-align: center; }
+.stage.slice .hud.score::before, .stage.slice .hud.clock::after { display: block; font-size: 1.25rem; letter-spacing: 0.14em; -webkit-text-stroke: 0; color: #fff; content: 'SCORE'; margin-bottom: 0.15rem; }
+.stage.slice .hud.score.p2::before { content: 'PLAYER 2'; } .stage.slice .hud.score.p1:not(.solo)::before { content: 'PLAYER 1'; }
+.stage.slice .hud.clock { font-size: 3.4rem; min-width: 6.4rem; height: 6.4rem; }
+.stage.slice .hud.clock::after { content: 'TIME'; position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin: 0.3rem 0 0; padding: 0.05rem 0.7rem; border-radius: 1rem; background: rgba(18, 10, 46, 0.82); }
+.stage.slice.lives .hud.clock::after { content: 'LIVES'; } .stage.slice.lives .hud.clock { color: #ef4444; }
+.stage.slice .hud.hint.solo { top: 10.6rem; }
 @property --split { syntax: '<percentage>'; inherits: true; initial-value: 50%; }
 /* The duel's tug of war, under the clock: each side's colour pushes the knot toward the other; the gap sits under the knot. */
 .race { --split: 50%; position: absolute; top: 7.6rem; left: 30%; right: 30%; height: 1.2rem; border-radius: 1rem; pointer-events: none; border: 0.22rem solid rgba(18, 10, 46, 0.85);
