@@ -255,7 +255,7 @@ button.back { font-size: 2rem; padding: 0.9rem 2rem; border-radius: 1.8rem; }
 .tagline { font-size: 4rem; transform: rotate(-3deg); margin: -1rem 0 1.4rem; color: #ffd93d; }
 .tips { position: absolute; left: 0; right: 0; bottom: 2.4rem; display: flex; justify-content: center; gap: 1.2rem; }
 .tips span { font-size: 1.7rem; font-weight: 600; color: #fff; background: rgba(27, 17, 69, 0.72); border-radius: 1.6rem; padding: 0.5rem 1.4rem; }
-.credit { position: absolute; right: 1.4rem; bottom: 0.5rem; font-size: 0.95rem; color: rgba(255, 255, 255, 0.8); }
+.credit { position: absolute; right: 1.4rem; bottom: 0.5rem; font-size: 0.95rem; color: #fff; background: rgba(27, 17, 69, 0.6); border-radius: 1rem; padding: 0.15rem 0.7rem; }
 
 /* Home: three windows into the games, as big as the screen allows. */
 .home .cards { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.4rem; padding: 0.6rem 1rem 0; min-height: 0; }
