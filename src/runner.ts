@@ -1,9 +1,9 @@
 // The runners, the camera that follows them, and everything that happens because of them: dust, splinters, sparkle, wind.
 // run.ts decides what happened (a barrel cleared, a coin taken, a crash); this file decides how it looks, sounds and feels.
 // A runner IS the player's body: where it is and how high it is comes straight from `pl` every frame, never eased away.
-import type { AnimTrack, Asset, ContainerResource, MeshInstance } from 'playcanvas';
+import { CULLFACE_FRONT, type AnimTrack, type Asset, type ContainerResource, type MeshInstance, type StandardMaterial } from 'playcanvas';
 import { isAir, isLow, players, type Player } from './pose.ts';
-import { boundsOf, fade, flat, glowAs, glowLook, instanced, instantiate, node, shade, shapes, show, type Scene, type View } from './engine.ts';
+import { boundsOf, color, fade, own, flat, glowAs, glowLook, instanced, instantiate, node, shade, shapes, show, type Scene, type View } from './engine.ts';
 import { PLAYER_COLORS, bursts as makeBursts, hitSound, hitStop, sfx, type Hud } from './kit.ts';
 
 export type Body = Pick<Player, 'present' | 'lift' | 'liftV' | 'steer'>;
@@ -16,10 +16,10 @@ const easeFlip = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 const PEOPLE = ['/assets/people/character-female-c.glb', '/assets/people/character-male-a.glb'];
 const MOVES = ['sprint', 'jump', 'fall', 'crouch', 'die'] as const;
 type Move = (typeof MOVES)[number];
-const TALL = 2.0;
+const TALL = 2.3, LINE = 1.075;
 
 export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number; far: number; trackX: (p: number) => number }) {
-  const { n, lane, far, trackX } = o, kids = await Promise.all(Array.from({ length: n }, (_, p) => instantiate(PEOPLE[p % PEOPLE.length])));
+  const { n, lane, far, trackX } = o, kids = await Promise.all(Array.from({ length: n }, (_, p) => instantiate(PEOPLE[p % PEOPLE.length]))), shells = await Promise.all(Array.from({ length: n }, (_, p) => instantiate(PEOPLE[p % PEOPLE.length])));
   const bursts = makeBursts(scene.root), dark = shade(), hurt = [0, 0];
   // Air rushing past: faint streaks, out at the sides only (never across the road you are reading), once you are really moving.
   const STREAKS = 26, air = instanced(scene.root, shapes.quad(0.02, 1), STREAKS, 0.5), wind = Array.from({ length: STREAKS }, (_, i) => { air.paint(i, '#ffffff'); return { x: (i % 2 ? -1 : 1) * (4 + Math.random() * 8), y: 0.6 + Math.random() * 6, z: far * Math.random() }; });
@@ -41,6 +41,21 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       parameters: {},
     });
     for (const name of MOVES) anim.assignAnimation(name, tracks.find((track) => track.name === name)!);
+    // Readable from across a room: the kid is lit a little from within so the side away from the sun never goes muddy,
+    // and wears a thick outline in their player colour — a second copy of them, a touch bigger, drawn inside-out in
+    // one flat colour, moving in step. Cartoon games do exactly this, and it is what makes a small figure pop off a busy street.
+    const lifted = new Map<StandardMaterial, StandardMaterial>();
+    for (const mi of meshes) { const was = mi.material as StandardMaterial; if (!lifted.has(was)) { const m = own(was.clone()); m.emissiveMap = m.diffuseMap; m.emissive = color('#ffffff'); m.emissiveIntensity = 0.3; m.update(); lifted.set(was, m); } mi.material = lifted.get(was)!; }
+    const line = flat(PLAYER_COLORS[p]); line.cull = CULLFACE_FRONT; line.update();
+    const shell = shells[p].entity, rim = node(body, undefined, undefined, [0, TALL / 2, 0]);
+    rim.setLocalScale(LINE, LINE, LINE);
+    shell.setLocalScale(k, k, k); shell.setLocalPosition(0, -(box.center.y - box.halfExtents.y) * k - TALL / 2, 0); shell.setLocalEulerAngles(0, 180, 0);
+    rim.addChild(shell);
+    for (const mi of (shell.findComponents('render') as unknown as { meshInstances: MeshInstance[] }[]).flatMap((x) => x.meshInstances)) mi.material = line;
+    shell.addComponent('anim', { activate: true });
+    const echo = shell.anim!;
+    echo.loadStateGraph({ layers: [{ name: 'base', states: [{ name: 'START' }, ...MOVES.map((name) => ({ name, speed: 1, loop: name !== 'jump' && name !== 'die' }))], transitions: [{ from: 'START', to: 'sprint', time: 0, priority: 0 }] }], parameters: {} });
+    for (const name of MOVES) echo.assignAnimation(name, tracks.find((track) => track.name === name)!);
     // Their own colour, on the road under their feet: a glowing ring that rides with them (and shrinks with the shadow when they jump).
     const ring = node(scene.root, ringMesh, flat(PLAYER_COLORS[p], { opacity: 0.9 }), [0, 0.06, 0]);
     ring.setLocalEulerAngles(-90, 0, 0);
@@ -50,7 +65,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     const stars = [0, 1, 2].map(() => { const e = node(holder, starMesh, starLook); e.enabled = false; return e; });
     const glow = node(holder, starMesh, flashLook, [0, 1.0, -0.3]); glow.enabled = false;
     const bubble = node(holder, bubbleMesh, bubbleLook, [0, 1.1, 0]), shadow = node(scene.root, dark.mesh, dark.look, [0, 0.04, 0]);
-    return { holder, wave, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, bob: 0, pulse: 0, slide: 0, boom: 0, airTime: 0, stride: 0, flash: 0 };
+    return { holder, echo, wave, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, bob: 0, pulse: 0, slide: 0, boom: 0, airTime: 0, stride: 0, flash: 0 };
   });
   const look = { x: 0, y: 0 }, at = (p: number) => trackX(p) + runners[p].x;
   let step = 0, shake = 0, kick = 0;
@@ -109,7 +124,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       R.body.setLocalScale(1 - bend * 0.5 + sq * 0.8, 1 + bend - sq, 1 - bend * 0.5 + sq * 0.8);
       const want: Move = air ? (pl.liftV > 0 || up < 0.6 ? 'jump' : 'fall') : low ? 'crouch' : 'sprint';
       if (want !== R.now) {
-        R.anim.baseLayer?.transition(want, want === 'fall' ? 0.15 : 0.06);
+        R.anim.baseLayer?.transition(want, want === 'fall' ? 0.15 : 0.06); R.echo.baseLayer?.transition(want, want === 'fall' ? 0.15 : 0.06);
         // Every move is answered the instant it is seen: a whoosh and dust at take-off, a scrape into the slide.
         if (t >= 0 && pl.present && want !== 'fall' && R.now !== 'fall') {
           if (want === 'jump') { sfx('maximize', { vol: 0.45 }); bursts.burst(at(p), 0.15, 0.3, '#e7e5e4', 10, 3); }
@@ -117,7 +132,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
         }
         R.now = want;
       }
-      R.anim.speed = R.now === 'sprint' ? speed / 13 : 1;
+      R.echo.speed = R.anim.speed = R.now === 'sprint' ? speed / 13 : 1;
       return Math.round(R.x / lane);
     },
     // ---- what run.ts tells us happened ----
