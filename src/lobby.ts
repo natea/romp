@@ -81,8 +81,8 @@ const KID: Record<Clip, string> = { Running: 'sprint', Jump: 'jump', Sitting: 'c
 // The kit's kids have closed-eye arcs and a dot for a mouth: fine in a game seen from behind, blank on a poster.
 // So in the menus each wears a face that reads across a room: big open eyes with a catch-light, raised brows, an open
 // grin with teeth, rosy cheeks. Parented to the head bone, so it nods and bobs with every stride. (Head-local units.)
-const FACES = [{ y: 0.192, z: 0.215, apart: 0.1, mouth: 0.104, eye: 1, cheeks: 0.045 }, { y: 0.18, z: 0.178, apart: 0.098, mouth: 0.095, eye: 0.82, cheeks: 0.07 }];
-const disc = keep(() => shapes.cylinder(1, 1, 28)), bar = keep(() => shapes.box(1, 1, 1));
+const FACES = [{ y: 0.192, z: 0.215, apart: 0.1, mouth: 0.104, eye: 1, cheeks: 0.045, specs: false }, { y: 0.18, z: 0.178, apart: 0.098, mouth: 0.095, eye: 1.08, cheeks: 0.07, specs: true }];
+const disc = keep(() => shapes.cylinder(1, 1, 28)), bar = keep(() => shapes.box(1, 1, 1)), rim = keep(() => shapes.ring(0.82, 1, 28));
 const grin = new Mesh(device); { const p = [0, 0, 0], idx: number[] = []; for (let k = 0; k <= 16; k++) { const a = Math.PI + (k / 16) * Math.PI; p.push(Math.cos(a), Math.sin(a) * 0.9, 0); if (k) idx.push(0, k, k + 1); } grin.setPositions(p); grin.setNormals(p.map((_, i) => (i % 3 === 2 ? 1 : 0))); grin.setIndices(idx); grin.update(); }
 const faceLooks = { white: paint('#ffffff', 0.35, 0.6), ink: paint('#1b1145', 0, 0.9), spark: paint('#ffffff', 1.2, 0), lips: paint('#5a1236', 0.05, 0.6), tongue: paint('#ff6f91', 0.2, 0.5), blush: paint('#ff6f9a', 0.3, 0.2), brow: paint('#2a1a3a', 0, 0.4) };
 function face(entity: Entity, f: (typeof FACES)[number]) {
@@ -96,6 +96,7 @@ function face(entity: Entity, f: (typeof FACES)[number]) {
     flat(disc, faceLooks.ink, x + side * -0.006, f.y - 0.007, 0.006, 0.03 * f.eye, 0.034 * f.eye);
     flat(disc, faceLooks.spark, x + side * -0.006 + 0.011, f.y + 0.007, 0.01, 0.011, 0.011);
     flat(bar, faceLooks.brow, x, f.y + 0.072, 0.004, 0.066, 0.015, side * -14);
+    if (f.specs) { const frame = put(root, rim, faceLooks.ink, x, f.y, 0.011, false); frame.setLocalScale(0.062, 0.066, 1); } // his round glasses, drawn crisp over the kit's grey lenses
     flat(disc, faceLooks.blush, side * (f.apart + f.cheeks), f.mouth + 0.018, 0.003, 0.028, 0.018);
   }
   const mouth = put(root, grin, faceLooks.lips, 0, f.mouth + 0.02, 0.006, false); mouth.setLocalScale(0.062, 0.062, 1);
@@ -201,10 +202,10 @@ async function build() {
   // drifting down through the light. It fills the sky with colour and says how fast they are going.
   const flagMesh = new Mesh(device); flagMesh.setPositions([-0.34, 0, 0, 0.34, 0, 0, 0, -0.72, 0]); flagMesh.setNormals([0, 0, 1, 0, 0, 1, 0, 0, 1]); flagMesh.setIndices([0, 2, 1]); flagMesh.update();
   const flagLooks = ['#ff4f9a', '#ffd23d', '#3de1ff', '#7dff5a', '#ff8a3d', '#b36bff'].map((hex) => { const m = paint(hex, 0.45, 0.2); m.cull = CULLFACE_NONE; m.update(); return m; });
-  const cord = keep(() => shapes.box(1, 0.05, 0.05)), cordLook = paint('#fff6e0', 0.3);
+  const cord = keep(() => shapes.box(1, 0.08, 0.08)), cordLook = paint('#fff6e0', 0.3);
   const garlands = Array.from({ length: 5 }, (_, g) => {
     const e = new Entity(); main.addChild(e); const span = 13, sag = 0.9;
-    put(e, cord, cordLook, 0, 4.6 - sag * 0.6, 0, false).setLocalScale(span, 1, 1);
+    for (let k = 0; k < 8; k++) { const u0 = k / 8 - 0.5, u1 = u0 + 1 / 8, y0 = 4.6 - sag * (1 - (2 * u0) ** 2), y1 = 4.6 - sag * (1 - (2 * u1) ** 2), c = put(e, cord, cordLook, ((u0 + u1) / 2) * span, (y0 + y1) / 2 + 0.02, 0, false); c.setLocalScale(Math.hypot(span / 8, y1 - y0), 1, 1); c.setLocalEulerAngles(0, 0, (Math.atan2(y1 - y0, span / 8) * 180) / Math.PI); } // the cord sags between its posts
     for (let k = 0; k < 17; k++) { const u = k / 16 - 0.5, f = put(e, flagMesh, flagLooks[(k + g) % 6], u * span, 4.6 - sag * (1 - (2 * u) ** 2), 0, false); f.setLocalEulerAngles(0, 0, (k % 2 ? 4 : -4)); }
     return e;
   });
@@ -227,7 +228,7 @@ async function build() {
     const beam = new Entity(); root.addChild(beam); put(beam, keep(() => shapes.box(6.2, 0.55, 0.55)), paint('#23d9ff', 0.55), 0, 1.95, 0); for (const s of [-1, 1]) put(beam, keep(() => shapes.box(0.4, 2.2, 0.4)), paint('#3d3a66'), s * 3, 1.1, 0);
     const PERIOD = 2.6; let x = 0, was = 0;
     views[name] = { root, camera: cam, fov, back: sky, tick(t, dt) {
-      const lap = Math.floor(t / PERIOD), z = 15 - (t % PERIOD) * SPEED * 1.28, what = kind === 'run' ? (['jump', 'lean', 'duck', 'lean'] as const)[lap % 4] : kind, open = [1, -1, 0, -1, 1, 0][lap % 6];
+      const lap = Math.floor(t / PERIOD), z = 15 - (t % PERIOD) * SPEED * 1.28, what = kind === 'run' ? (['jump', 'lean'] as const)[lap % 2] : kind, open = [1, -1, 0, -1, 1, 0][lap % 6];
       pass(t * SPEED);
       const up = ease(clamp((from[2] - 0.6 - z) / 1.4)), here = up > 0.01; // obstacles spring out of the road once they are past the lens, never sweep through it
       wall.forEach((e, i) => { e.enabled = here && what === 'jump'; e.setLocalPosition((i - 1) * 1.75, 0, z); e.setLocalScale(1, up, 1); });
