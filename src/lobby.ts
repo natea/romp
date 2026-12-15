@@ -3,13 +3,13 @@
 // any element with data-view="jump" (say) shows that little scene exactly where the element is, frame by frame,
 // so the DOM lays the cards out and moves them, and the picture inside is always alive. Nothing here touches React.
 import {
-  Color, Entity, Mesh, MeshInstance, ShaderMaterial, StandardMaterial, Texture, Vec3, Vec4, ADDRESS_REPEAT, BLEND_NORMAL, CULLFACE_NONE, FILTER_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR,
+  CameraFrame, Color, Entity, Mesh, MeshInstance, ShaderMaterial, StandardMaterial, Texture, Vec3, Vec4, ADDRESS_REPEAT, BLEND_NORMAL, CULLFACE_NONE, FILTER_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR,
   GAMMA_SRGB, PIXELFORMAT_RGBA8, SEMANTIC_POSITION, SHADOW_PCF3_32F, TONEMAP_LINEAR,
   type AnimTrack, type Asset, type ContainerResource,
 } from 'playcanvas';
 import { app, boundsOf, clippable, instantiate, keep, mount, setClip, shapes, unmount } from './engine.ts';
 import { bursts as makeBursts } from './kit.ts';
-import { PLAYER_COLORS } from './pace.ts';
+import { PLAYER_COLORS, effects, pace } from './pace.ts';
 
 export type Shot = 'title' | 'sky' | 'podium' | 'swap';
 export type Mood = { shot: Shot; winner?: number; two?: boolean; cheer?: boolean }; // winner: 0, 1, or -1 for a draw or a team
@@ -117,7 +117,9 @@ async function build() {
     const e = new Entity(); e.addComponent('light', { type: 'directional', color: new Color().fromString(hex), intensity, castShadows: shadows, ...(shadows ? { shadowType: SHADOW_PCF3_32F, shadowResolution: 2048, shadowDistance: 34, shadowBias: 0.2, normalOffsetBias: 0.06, shadowIntensity: 0.75 } : {}) });
     e.setPosition(x, y, z); e.lookAt(0, 0, 0); e.rotateLocal(90, 0, 0); world.addChild(e);
   };
-  light(5, 9, 7, '#fff1d6', 1.15, true); light(-6, 4, -7, '#9fd0ff', 0.7, false);
+  // Key art lighting: a warm sun over the right shoulder, and two coloured lights from behind that draw a pink and a
+  // cyan edge down every character and prop, so they stand off the background instead of sitting in it.
+  light(5, 9, 7, '#ffe6c2', 1.3, true); light(-7, 3.5, -8, '#ff4fc3', 1.25, false); light(8, 3, -7, '#3fe0ff', 1.05, false);
 
   // The ground's pictures: mown grass with flecks, and the game's three lanes with a striped kerb.
   const GRASS = 12, ROAD = 6.4, TILE = 6.4;
@@ -155,10 +157,10 @@ async function build() {
   const SPEED = 9;
 
   // ---- the big picture: three runners coming down the road ----
-  const main = place(), camera = eye(main, [0, 2, 8], [0, 1.5, 0], 38, 0), back = wash(camera, '#1683f5', '#a8ecff', '#fff3b8', [0.62, 0.62], 0.22);
+  const main = place(), camera = eye(main, [0, 2, 8], [0, 1.5, 0], 38, 0), back = wash(camera, '#3a1fc4', '#ff8ccf', '#ffe7a3', [0.62, 0.6], 0.5);
   const passMain = route(main, 84), clouds = [[-16, 15, -40, 2.1], [9, 19, -46, 2.8], [30, 13, -44, 2.2], [-38, 21, -50, 3], [50, 22, -52, 3], [-6, 29, -48, 2.4], [22, 32, -50, 2.6]].map(([x, y, z, k]) => ({ e: cloud(main, x, y, z, k), x, y, z }));
   const band = await Promise.all(CAST.map((hex, i) => actor(main, hex, i < 2 ? i : undefined))), titleBarrels = [0, 1].map(() => copy(main, barrel)), titleCoins = Array.from({ length: 8 }, () => copy(main, coin));
-  const AT = [[-2.7, 0.4], [-0.2, 0.1], [-1.45, -2.8]];
+  const AT = [[-1.55, 0.5], [0.15, -0.3], [-3.1, -2.6]];
   // ---- the podium, on its own lawn ----
   const lawn = place(); put(lawn, grassMesh, grass, 0, 0, 0, false);
   for (let i = 0; i < 26; i++) { const a = Math.PI * (0.02 + (i / 25) * 0.96), r = 13 + (i % 4) * 3.2; copy(lawn, [oak, pine, tree, pine][i % 4], Math.cos(a) * r * 1.5, 0, -Math.sin(a) * r + 2, i * 77, 1 + (i % 3) * 0.15); }
@@ -251,10 +253,10 @@ async function build() {
   toss('bomb', [], 2, 0, 1, RED, true);
 
   // ---- every frame ----
-  let mood: Mood = { shot: 'title' }, since = 0, t = 0, on = false;
+  let mood: Mood = { shot: 'title' }, since = 0, t = 0, on = false, frame: CameraFrame | undefined;
   const from = new Vec3(), aim = new Vec3(), goal = new Vec3(), look = new Vec3(), cheers = burstsOf(lawn);
   const SHOTS: Record<Shot, { in: Entity; from: number[]; to: number[]; fov: number }> = {
-    title: { in: main, from: [1.2, 1.25, 10.5], to: [1.2, 1.85, 0], fov: 34 }, sky: { in: main, from: [0.4, 3.5, 9], to: [0.4, 9.5, -8], fov: 46 },
+    title: { in: main, from: [0.95, 0.75, 5.9], to: [0.95, 1.45, 0], fov: 40 }, sky: { in: main, from: [0.4, 3.5, 9], to: [0.4, 9.5, -8], fov: 46 },
     podium: { in: lawn, from: [1.7, 2.1, 9.2], to: [1.7, 2.35, 0], fov: 34 }, swap: { in: lawn, from: [0, 2.2, 10.5], to: [0, 1.1, 0], fov: 34 },
   };
   let fresh = true; // the first frame after the menus appear starts on the shot, it does not fly in from wherever the camera was
@@ -273,7 +275,7 @@ async function build() {
       clouds.forEach((c, i) => c.e.setLocalPosition(((c.x + t * (0.5 + i * 0.07) + 55) % 110) - 55, c.y, c.z));
       const lap = t % 5.2, z = [16 - lap * SPEED, 16 - ((t + 2.6) % 5.2) * SPEED]; // a barrel for each of the two in front, in turn
       band.forEach((a, i) => { const lift = i < 2 ? Math.max(0, 1 - ((z[i] - AT[i][1]) / 3.1) ** 2) : 0; a.root.setLocalPosition(AT[i][0], lift * 1.35, AT[i][1]); a.root.setLocalEulerAngles(0, 8 + i * 5, 0); a.act(lift > 0 ? 'Jump' : 'Running', 0.1, 1); });
-      titleBarrels.forEach((b, i) => { b.enabled = z[i] > -30 && z[i] < 9; b.setLocalPosition(AT[i][0], 0, z[i]); });
+      titleBarrels.forEach((b, i) => { b.enabled = z[i] > -30 && z[i] < 2.4; b.setLocalPosition(AT[i][0], 0, z[i]); });
       titleCoins.forEach((c, i) => { const cz = 9 - ((t * SPEED + i * 2.2) % 30); c.enabled = true; c.setLocalPosition(-3.5, 1, cz - 3); c.setLocalEulerAngles(0, t * 240 + i * 30, 0); });
     }
     if (lawn.enabled) {
@@ -302,9 +304,11 @@ async function build() {
   return {
     show(host: HTMLElement) {
       mount(host); world.enabled = on = fresh = true;
-      app.scene.ambientLight = new Color(0.62, 0.66, 0.82); const f = app.scene.fog; f.type = 'linear'; f.color = new Color(0.72, 0.88, 1); f.start = 22; f.end = 80; app.autoRender = true;
+      app.scene.ambientLight = new Color(0.5, 0.45, 0.7); const f = app.scene.fog; f.type = 'linear'; f.color = new Color(1, 0.62, 0.82); f.start = 24; f.end = 85; app.autoRender = true;
+      // Bloom on the big picture, so what glows really glows (not on a device that already had to go lean).
+      if (effects.on && !pace.lean) { if (!frame) { frame = new CameraFrame(app, camera.camera as never); frame.rendering.toneMapping = TONEMAP_LINEAR; frame.rendering.samples = 1; frame.bloom.intensity = 0.045; frame.bloom.blurLevel = 6; frame.vignette.intensity = 0.3; frame.vignette.inner = 0.6; frame.vignette.outer = 1.4; } frame.enabled = true; frame.update(); }
     },
-    hide() { if (!on) return; on = world.enabled = false; app.autoRender = false; unmount(); },
+    hide() { if (!on) return; on = world.enabled = false; app.autoRender = false; if (frame) { frame.enabled = false; frame.update(); } unmount(); },
     set(next: Mood) { if (next.shot !== mood.shot || next.winner !== mood.winner) since = 0; mood = next; },
   };
 }
