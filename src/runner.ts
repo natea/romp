@@ -8,7 +8,10 @@ import { PLAYER_COLORS, bursts as makeBursts, hitSound, hitStop, sfx, type Hud }
 
 export type Body = Pick<Player, 'present' | 'lift' | 'liftV' | 'steer'>;
 export type Hit = 'barrels' | 'beam' | 'crates';
-export const view: View = { position: [0, 4.4, 8.5], fov: 55, near: 0.1, far: 140, lookAt: [0, 1.6, -12] };
+// The chase camera, measured off the reference: high and well back, looking down the road, so the runner is a small,
+// whole figure low in the frame (about a sixth of its height, feet three-quarters of the way down) and the road ahead is open.
+const CAM = { x: 1.6, y: 6.4, z: 10.6, lookY: 0.2, lookZ: -16 }; // x: a little off to the side, a three-quarter view, so you see a face and swinging arms, not just a head
+export const view: View = { position: [CAM.x, CAM.y, CAM.z], fov: 55, near: 0.1, far: 140, lookAt: [0, CAM.lookY, CAM.lookZ] };
 const DEG = 180 / Math.PI;
 const easeFlip = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 // Who runs: a kid each, from Kenney's Mini Characters (CC0), with their own sprint, jump, fall, crouch and fall-over.
@@ -16,7 +19,9 @@ const easeFlip = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 const PEOPLE = ['/assets/people/character-female-c.glb', '/assets/people/character-male-a.glb'];
 const MOVES = ['sprint', 'jump', 'fall', 'crouch', 'die'] as const;
 type Move = (typeof MOVES)[number];
-const TALL = 2.3, LINE = 1.075;
+const TALL = 2.0, LINE = 1.075;
+// Alone, the kid turns a touch toward the camera (which stands off to the right), so a face and an arm show past the hair.
+const FACE = [14, 0];
 
 export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number; far: number; trackX: (p: number) => number }) {
   const { n, lane, far, trackX } = o, kids = await Promise.all(Array.from({ length: n }, (_, p) => instantiate(PEOPLE[p % PEOPLE.length]))), shells = await Promise.all(Array.from({ length: n }, (_, p) => instantiate(PEOPLE[p % PEOPLE.length])));
@@ -111,7 +116,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       if (R.now === 'crouch' && pl.present && t >= 0 && Math.random() < dt * 30) bursts.burst(at(p) + (Math.random() - 0.5) * 0.6, 0.05, 0.6, '#e7e5e4', 2, 2.5);
       R.turn.setLocalEulerAngles(-easeFlip(R.flip) * 360 + R.bob * (8 + 8 * pace) - R.slide * 42, 0, R.bob * Math.sin(stride * Math.PI) * 5); // about the middle of the body, not the feet
       R.turn.setLocalPosition(0, TALL / 2 + R.bob * Math.abs(Math.sin(stride * Math.PI)) * 0.1, 0);
-      R.holder.setLocalEulerAngles(-R.knock * 35, Math.max(-25, Math.min(25, -vx * 2.2)), (bank + wobble) * DEG);
+      R.holder.setLocalEulerAngles(-R.knock * 35, FACE[n === 1 ? 0 : 1] + Math.max(-25, Math.min(25, -vx * 2.2)), (bank + wobble) * DEG);
       show(R.bubble, shield);
       for (const [i, s] of R.stars.entries()) { if (show(s, R.knock > 0.05)) { const a = R.spin + (i * Math.PI * 2) / 3; s.setLocalPosition(Math.cos(a) * 0.6, TALL + 0.25 + Math.sin(a * 2) * 0.08, Math.sin(a) * 0.6); s.setLocalScale(R.knock * 0.32, R.knock * 0.32, 1); } }
       if (show(R.shadow, pl.present)) { const k = 1.5 / (1 + up * 0.5); R.shadow.setLocalPosition(at(p), 0.04, 0.1); R.shadow.setLocalScale(k, 1, k * 0.8); } // the shadow stays on the road and shrinks as you leave it
@@ -170,7 +175,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       look.x += (sway - look.x) * Math.min(1, dt * 5); look.y += ((isLow(lead) && n === 1 ? -0.5 : rise) - look.y) * Math.min(1, dt * 6);
       shake = Math.max(0, shake - dt * 3); const jolt = shake * shake * 0.35;
       const punch = kick * kick; // a clear widens the view in a burst of speed and lets it ease back; the runner stays where you are looking
-      cam.setPosition(look.x * 0.5 + (Math.random() - 0.5) * jolt, 4.4 + punch * 0.15 + look.y + Math.sin(dist * 0.9) * 0.035 + (Math.random() - 0.5) * jolt, 8.5); cam.lookAt(look.x * 1.2, 1.6 + look.y * 0.5, -12); cam.rotateLocal(0, 0, -look.x * 4);
+      cam.setPosition(CAM.x * (n === 1 ? 1 : 0) + look.x * 0.5 + (Math.random() - 0.5) * jolt, CAM.y + punch * 0.15 + look.y + Math.sin(dist * 0.9) * 0.035 + (Math.random() - 0.5) * jolt, CAM.z); cam.lookAt(look.x * 1.2, CAM.lookY + look.y * 0.5, CAM.lookZ); cam.rotateLocal(0, 0, -look.x * 4);
       kick = Math.max(0, kick - dt * 2.2);
       cam.camera!.fov = 55 + Math.min(9, rush * 9) + punch * 6;
       bursts.update(dt);
