@@ -193,38 +193,8 @@ th { color: var(--ink-dim); font-weight: 500; font-size: 1rem; } td.lead, .lead 
 
 /* ---- Chord Duel: the five chords of the key, laid out as the moves they make, under the musician's score ---- */
 .duel-set { display: grid; grid-template-columns: 9rem 1fr; gap: 0.5rem 0.7rem; align-items: center; } .duel-set b { grid-row: 1 / 3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .duel-set .row { flex-wrap: nowrap; gap: 0.7rem; } .duel-set .seg { gap: 0.1rem; } .duel-set .seg button { padding: 0.4rem 0.75rem; font-size: 1.05rem; white-space: nowrap; }
-/* One dominant cue; the five-move map stays secondary. No backdrop filters on the game canvas. */
-.duel-stage .piano { height: 4.5rem; border-bottom: 0.16rem solid #34d399; }
 .piano .white { width: calc(100% / var(--whites, 52)); }
 .piano .black { width: calc(100% / var(--whites, 52) * 0.62); margin-left: calc(100% / var(--whites, 52) * -0.31); }
-.piano.focused .white { font-size: 1rem; padding-bottom: 0.15rem; }
-.piano.focused .black { color: #c9c3f0; font-size: 0.65rem; text-align: center; padding-top: 0.7rem; }
-.piano.focused .want { background: #ffe14d; color: #14093a; box-shadow: inset 0 -0.35rem #dd9e18; }
-.piano.focused .on { background: #34d399; color: #081d24; box-shadow: inset 0 -0.35rem #14896a; }
-.duel-stage.with-piano .hud:not(.flash, .big, .banner) { margin-top: 4.5rem; }
-.hud.moves { --cue: #ffe14d; top: 6.4rem; right: 2rem; width: 35rem; padding: 1rem 1.2rem 0.8rem; border-radius: 1.4rem; background: linear-gradient(120deg, #17132ef5, #102c35f5); border: 0.12rem solid #ffffff40; border-top: 0.3rem solid var(--cue); box-shadow: 0 0.7rem 2rem #08051c55; text-shadow: none; }
-.moves[data-phase='hold'] { --cue: #7dffb6; }
-.moves[data-phase='play'] { --cue: #76eaff; }
-.moves[data-phase='offline'] { --cue: #ffae8f; }
-.cue-heading { display: flex; justify-content: space-between; align-items: center; gap: 0.8rem; color: var(--cue); font-size: 1.35rem; }
-.cue-time { flex-shrink: 0; min-width: 4rem; padding: 0.12rem 0.5rem; border-radius: 0.5rem; text-align: center; background: #ffffff12; color: #fff; font-size: 1.5rem; }
-.cue-main { display: flex; align-items: center; gap: 1.6rem; min-height: 5.8rem; }
-.cue-main > strong { font-size: 4.5rem; line-height: 1.15; letter-spacing: -0.12rem; color: #fff; }
-.cue-main > div { display: flex; flex-direction: column; border-left: 0.12rem solid #ffffff30; padding-left: 1.2rem; }
-.cue-main b { font-size: 2rem; color: var(--cue); text-transform: uppercase; }
-.cue-main small { font-size: 1.25rem; color: #eeeaff; letter-spacing: 0.1rem; }
-.cue-arrival { position: relative; height: 1.5rem; margin: 0.2rem 0 0.8rem; border-bottom: 0.3rem solid #ffffff22; }
-.cue-arrival span { display: block; color: #c9c3f0; font-size: 0.7rem; letter-spacing: 0.14rem; }
-.cue-arrival i { position: absolute; bottom: -0.3rem; left: 0; width: 100%; height: 0.3rem; background: var(--cue); transform-origin: left; }
-.cue-map { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.3rem; }
-.cue-map > span { display: flex; flex-direction: column; align-items: center; padding: 0.3rem 0; border-radius: 0.5rem; font-size: 1.2rem; color: #d1cde4; background: #ffffff09; }
-.cue-map small { display: none; }
-.cue-map em { font-size: 0.8rem; font-style: normal; color: #c9c3f0; }
-.cue-map :is(.now, .go) { background: var(--cue); color: #12182c; }
-.cue-map :is(.now, .go) em { color: #12182c; }
-.cue-next { display: block; margin-top: 0.65rem; font-size: 1.05rem; color: #dad6f2; }
-.cue-feedback { position: absolute; top: calc(100% + 0.6rem); right: 0; padding: 0.4rem 1rem; color: #e3ffef; background: #102c35f5; border-radius: 2rem; font-size: 1.3rem; }
-.cue-feedback:empty { display: none; }
 
 /* ---- Pause ---- */
 .pause { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(10, 6, 28, 0.72); animation: screen-in 250ms ease-out both; }

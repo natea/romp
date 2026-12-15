@@ -18,8 +18,6 @@ export type Playable = FC<GameProps> & { warm: () => void };
 export const play = (load: () => Promise<GameModule>): Playable =>
   Object.assign((props: GameProps) => <Stage {...props} load={load} />, { warm: () => { void import('./engine.ts'); void load(); } });
 
-const MOVE_TEXT: Record<string, string> = { left: '← left', home: 'middle', right: 'right →', jump: '↑ jump', duck: '↓ duck' };
-
 function Stage({ n, stage, mode, team, best, duel, onEnd, load }: GameProps & { load: () => Promise<GameModule> }) {
   const engine = useRef<typeof import('./engine.ts') | null>(null), paused = useRef(false);
   const els = useRef<Record<string, HTMLElement | null>>({}), shown = useRef<Record<string, string>>({});
@@ -55,32 +53,7 @@ function Stage({ n, stage, mode, team, best, duel, onEnd, load }: GameProps & { 
       els.current.chordName!.textContent = symbol; els.current.chordNote!.textContent = note;
       if (state !== 'miss') card.animate([{ scale: 1.35 }, { scale: 1 }], { duration: 320, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' });
     };
-    // Rebuilt only when something on it changes (every few seconds); the time bar is the only part that moves every frame.
-    const moves: Hud['moves'] = (title, cells, foot, left, hand, guide) => {
-      const key = JSON.stringify([title, cells, foot, hand, guide.phase, guide.feedback]);
-      els.current.movesBar!.style.transform = `scaleX(${Math.max(0, Math.min(1, left))})`;
-      els.current.movesTime!.textContent = guide.seconds > 0.1 ? `${guide.seconds.toFixed(1)}s` : 'NOW';
-      if (shown.current.moves === key) return;
-      shown.current.moves = key;
-      const active = cells.find((c) => c.state)!;
-      const card = els.current.movesCard!;
-      const changed = card.dataset.action !== active.action || card.dataset.phase !== guide.phase;
-      card.dataset.action = active.action; card.dataset.phase = guide.phase;
-      els.current.movesName!.textContent = active.name;
-      els.current.movesNotes!.textContent = active.notes || 'One note · any octave';
-      els.current.movesAction!.textContent = MOVE_TEXT[active.action];
-      els.current.movesFeedback!.textContent = guide.feedback;
-      if (changed && !matchMedia('(prefers-reduced-motion: reduce)').matches) card.animate([{ transform: 'translateY(5px)', opacity: 0.8 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 180, easing: 'ease-out' });
-      els.current.movesTitle!.textContent = title; els.current.movesFoot!.textContent = foot;
-      els.current.moves!.replaceChildren(...cells.map((c) => {
-        const cell = document.createElement('span'), notes = document.createElement('small'), move = document.createElement('em');
-        cell.className = `${c.action} ${c.state}`; notes.textContent = c.notes; move.textContent = MOVE_TEXT[c.action];
-        cell.append(move, c.name, ...(c.notes ? [notes] : []));
-        return cell;
-      }));
-      els.current.stage!.querySelectorAll<HTMLElement>('.piano [data-note]').forEach((k) => k.classList.toggle('want', hand.includes(Number(k.dataset.note))));
-    };
-    return Object.assign(set, { chord, moves, flash, shake, banner, pop, p: (kind: 's' | 'h', p: number, text: string) => set(kind + p, text) });
+    return Object.assign(set, { chord, flash, shake, banner, pop, p: (kind: 's' | 'h', p: number, text: string) => set(kind + p, text) });
   }, []);
   const piano = usePianoName() !== '', shell = useContext(Shell), finish = useRef(onEnd);
   finish.current = onEnd;
@@ -102,24 +75,16 @@ function Stage({ n, stage, mode, team, best, duel, onEnd, load }: GameProps & { 
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- a round is mounted once; the shell remounts (key) for the next one
   const el = (key: string, className: string) => <div className={`hud ${className}`} ref={(e) => void (els.current[key] = e)} />;
   return (
-    <div className={`stage${piano ? ' with-piano' : ''}${duel ? ' duel-stage' : ''}`} ref={(e) => void (els.current.stage = e)} onClick={shell.pause}>
-      {piano && <Piano focused={!!duel} />}
+    <div className={`stage${piano && !duel ? ' with-piano' : ''}${duel ? ' duel-stage' : ''}`} ref={(e) => void (els.current.stage = e)} onClick={shell.pause}>
+      {piano && !duel && <Piano />}
       <div className={n === 1 ? 'hud chord' : 'hud chord duo'} data-state="off" ref={(e) => void (els.current.chord = e)}>
         <small>Play</small><b ref={(e) => void (els.current.chordName = e)} /><span ref={(e) => void (els.current.chordNote = e)} /><i ref={(e) => void (els.current.chordBar = e)} />
       </div>
-      {duel && <div className="hud moves" ref={(e) => void (els.current.movesCard = e)}>
-        <div className="cue-heading"><b ref={(e) => void (els.current.movesTitle = e)} /><span className="cue-time" ref={(e) => void (els.current.movesTime = e)} /></div>
-        <div className="cue-main"><strong ref={(e) => void (els.current.movesName = e)} /><div><b ref={(e) => void (els.current.movesAction = e)} /><small ref={(e) => void (els.current.movesNotes = e)} /></div></div>
-        <div className="cue-arrival"><span>OBSTACLE ARRIVES</span><i ref={(e) => void (els.current.movesBar = e)} /></div>
-        <div className="cue-map" ref={(e) => void (els.current.moves = e)} />
-        <small className="cue-next" ref={(e) => void (els.current.movesFoot = e)} />
-        <div className="cue-feedback" aria-live="polite" ref={(e) => void (els.current.movesFeedback = e)} />
-      </div>}
       {el('flash', 'flash')}{el('clock', 'clock')}{el('big', 'big')}{el('banner', 'banner')}
       <div className="pops" ref={(e) => void (els.current.pops = e)}>{Array.from({ length: 14 }, (_, k) => <span key={k} />)}</div>
       {/* A team has one score, in the middle; each player keeps their own hint. */}
       {el('s0', team ? 'score team' : n === 1 && !duel ? 'score solo' : 'score p1')}{el('h0', n === 1 && !duel ? 'hint solo' : 'hint p1')}
-      {(duel || (n === 2 && !team)) && el('s1', 'score p2')}{n === 2 && el('h1', 'hint p2')}
+      {(duel || (n === 2 && !team)) && el('s1', 'score p2')}{(n === 2 || duel) && el('h1', 'hint p2')}
     </div>
   );
 }

@@ -131,7 +131,7 @@ function gate(pt: Paint, x: number, tall: number, col: RGB) {
 type Piece = { e: Entity; place: Place; z: number; busy: boolean };
 type Place = 'village' | 'forest' | 'gate';
 
-export async function makeWorld({ scene, root, n, stage, trackX, view }: { scene: Scene; root: Entity; n: number; stage: number; trackX: (p: number) => number; view: View }) {
+export async function makeWorld({ scene, root, n, stage, trackX, view, horizon = 0.63 }: { scene: Scene; root: Entity; n: number; stage: number; trackX: (p: number) => number; view: View; horizon?: number }) {
   const night = stage >= 3;
   // Light: a strong, warm sun low over the right shoulder and a blue sky fill, so every shape has a bright side and a
   // shaded side. Haze is kept far away and coloured like the sky's foot: the world stays saturated until the horizon.
@@ -144,7 +144,7 @@ export async function makeWorld({ scene, root, n, stage, trackX, view }: { scene
     const L = sun.light; L.color = color(night ? '#c7d2fe' : '#ffdca8'); L.intensity = night ? 0.7 : 1.45; sun.setPosition(0, 0, 0); sun.setEulerAngles(-50, -40, 0); sun.rotateLocal(90, 0, 0);
     L.castShadows = true; L.shadowResolution = 2048; L.shadowDistance = 42; L.shadowBias = 0.25; L.normalOffsetBias = 0.06; L.shadowIntensity = 0.75;
   }
-  const heaven = sky(scene, night, 0.63, view), earth = ground(scene, { tracks, lane: LANE, city: night, fog: haze, fogFrom: 45, fogTo: 105, size: [220, -FAR + 70], z: FAR / 2 - 8 });
+  const heaven = sky(scene, night, horizon, view), earth = ground(scene, { tracks, lane: LANE, city: night, fog: haze, fogFrom: 45, fogTo: 105, size: [220, -FAR + 70], z: FAR / 2 - 8 });
 
   // Models: every instance is a clone of one fitted original.
   const [barrel, crate, coin, star, heart, trees, bushes, farTrees] = await Promise.all([

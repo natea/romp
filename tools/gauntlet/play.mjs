@@ -52,13 +52,12 @@ const players = (miss) => p.evaluate((miss) => {
   const note = (what) => seen.push({ what, at: performance.now() - (window.T0 ?? performance.now()) });
   let last = 0; const f = (t) => { if (last && window.T0) frames.push(t - last); last = t; requestAnimationFrame(f); }; requestAnimationFrame(f);
   let busy = false, lane = 0, fumble = new WeakMap();
-  setInterval(async () => { // the pianist
-    if (!window.__run?.way || busy || !document.querySelector('.hud.moves')) return; const row = __run.way.upcoming()[0], th = __run.things[1].find((x) => x.row === row); if (!th) return;
-    const hop = row.action === 'jump' || row.action === 'duck', want = [...document.querySelectorAll('.piano .want')].map((e) => +e.dataset.note);
-    const there = !hop && { left: -1, home: 0, right: 1 }[row.action] === __run.hands.b.lane;
-    if (there || !want.length || (hop && th.z < -8) || row.bot) return; row.bot = true;
-    if (Math.random() < miss) return; busy = true; await wait(hop ? 60 : 350 + Math.random() * 300); note(`piano ${row.action}`);
-    for (const n of want) { send(0x90, n, 75 + Math.random() * 25); await wait(8 + Math.random() * 10); } await wait(hop ? 700 : 800); for (const n of want) send(0x80, n, 0); await wait(40); busy = false;
+  setInterval(async () => { // the pianist: plays what the cubes ask for, when they reach the keys, a little early or late
+    const cue = window.__run?.cue?.(); if (!cue || busy || cue.done || !document.querySelector('.stage')) return;
+    const row = __run.way.upcoming()[0]; if (!row || row.bot === 1) return;
+    if (row.bot === undefined) { row.bot = Math.random() < miss ? 1 : (Math.random() - 0.4) * 0.3; } if (row.bot === 1 || cue.due > row.bot + cue.apart) return;
+    busy = true; row.bot = 1; note(`piano ${cue.action}`); const hop = cue.action === 'jump' || cue.action === 'duck';
+    for (const n of cue.notes) { send(0x90, n, 75 + Math.random() * 25); await wait(cue.apart ? cue.apart * 1000 : 8 + Math.random() * 10); } await wait(hop ? 700 : 500); for (const n of cue.notes) send(0x80, n, 0); await wait(40); busy = false;
   }, 25);
   setInterval(() => { // the runner(s)
     const r = window.__run; if (!r || !document.querySelector('.stage')) return; const solid = (x) => ['barrels', 'beam', 'crates'].includes(x.kind);

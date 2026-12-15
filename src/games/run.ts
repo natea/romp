@@ -5,13 +5,16 @@
 import type { Entity } from 'playcanvas';
 import { isAir, isLow, players, sim, tuning } from '../pose.ts';
 import { hardness } from '../meta.ts';
-import { ACTIONS, DUEL_ROUND, KEYS, LANE_OF, READY, SIZES, course, cueOf, earOf, gapOf, points, puppet, speedOf, type Action, type Row } from '../duel.ts';
+import { ACTIONS, DUEL_ROUND, KEYS, LANE_OF, SIZES, course, cueOf, earOf, gapOf, points, puppet, speedOf, type Action, type Row } from '../duel.ts';
+import { APART, LEAD, highway, type Coming } from '../highway.ts';
 import { midi, onNotes } from '../midi.ts';
 import { node } from '../engine.ts';
 import { FAR, LANE, makeWorld, type Kind } from '../world.ts';
 import { chordQuest, hitSound, music, round, say, scoreHud, sfx, type Game } from '../kit.ts';
 import { cast, view, type Body } from '../runner.ts'; // the runners themselves, the camera and every effect
 export { view };
+// In Chord Duel the camera stands a little further back and higher, so the musician's piano fits in front of their runner.
+const DUEL_CAM = { x: 0.35, y: 5.3, z: 10.6, look: 1.0 };
 
 const ROUND = 75, WINDOW = 1.1, POWER_TIME = 8, DEG = 180 / Math.PI;
 // `obj` moves down the track; `parts` are what is inside it (the five coins of a row, or the one power-up that spins).
@@ -25,11 +28,12 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
   const trackX = (p: number) => (n === 1 ? 0 : (p - 0.5) * 8.4);
   // The places, obstacles and coins are in world.ts; this file is the runners and the rules.
   const root = node(scene.root);
-  const [{ build, world }, crew] = await Promise.all([makeWorld({ scene, root, n, stage, trackX, view }), cast(scene, hud, { n, lane: LANE, far: FAR, trackX })]);
+  const [{ build, world }, crew] = await Promise.all([makeWorld({ scene, root, n, stage, trackX, view, horizon: duel ? 0.683 : undefined }), cast(scene, hud, { n, lane: LANE, far: FAR, trackX })]);
   const things: Thing[][] = Array.from({ length: n }, () => []), { runners } = crew;
 
   const length = duel ? DUEL_ROUND : ROUND;
   const chords = duel ? null : chordQuest({ hud, stage, cleanup }, length, 50);
+  const road = duel ? highway(scene, { x: trackX(1), lane: LANE, skill: duel.skill, roam: duel.roam, key: duel.level }) : null;
   const g = { dist: 0, nextRow: 30, row: 0, scores: [0, 0], combo: [0, 0], magnet: [0, 0], double: [0, 0], shield: [false, false], said: [{ text: '', until: 0 }, { text: '', until: 0 }] };
   const tick = round(hud, length, () => {
     music.stop();
@@ -40,16 +44,18 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
 
   // ---- Chord Duel ----
   const skill = duel?.skill ?? 0, way = course(duel?.level ?? 0, skill, duel?.roam), ear = earOf(skill), hands = puppet();
-  const d = { scores: [0, 0], row: [0, 0], cleared: 0, faced: 0, next: 0, key: way.c.key, size: 0, steps: 0, feedback: '', feedbackUntil: 0, time: 0 };
+  const d = { scores: [0, 0], row: [0, 0], cleared: 0, faced: 0, next: 0, key: way.c.key, size: 0, steps: 0, time: 0 };
+  let dt0 = 0, cueNow = { action: 'home' as Action, due: 0, notes: [] as number[], apart: 0, done: false };
   const cue = (action: Action, row: Pick<Row, 'key' | 'size'> = way.upcoming()[0] ?? d) => cueOf(skill, row.key, row.size, action);
   const stepName = () => (skill === 1 ? `${SIZES[d.size].toLowerCase()} in ${KEYS[d.key].home}` : `the key of ${KEYS[d.key].home}`);
   if (duel) cleanup(onNotes(() => ear.keys(ACTIONS.map((a) => cue(a).want), midi.held, performance.now())));
-  if (sim) Object.assign(window, { __run: { things, way, d, g, ghost, hands, runners } }); // test hook, as in slice.ts
+  if (sim) Object.assign(window, { __run: { things, way, d, g, ghost, hands, runners, cue: () => cueNow } }); // test hook, as in slice.ts; `cue`: what the musician should play now, and in how many seconds
   const duelTick = (t: number) => {
     d.time = t;
     // Whatever is played is done, there and then, whether or not it is what the track asks for.
     const heard = ear.heard(performance.now());
-    if (heard >= 0) { hands.act(ACTIONS[heard], t); ear.forget(); }
+    let played: Action | undefined;
+    if (heard >= 0) { played = ACTIONS[heard]; hands.act(played, t); ear.forget(); }
     const height = hands.height(t, midi.held.size > 0);
     ghost.present = midi.name !== ''; ghost.steer = hands.b.lane;
     ghost.lift = height > 0 ? height * tuning.jump * 3 : height * -tuning.crouch * 1.8;
@@ -64,29 +70,31 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
       });
       d.next = t + 2 + gapOf(stage, d.steps, skill);
     }
-    const [now, then] = way.upcoming(), { key, size } = now;
+    const [now] = way.upcoming(), { key, size } = now;
     if (now.steps !== d.steps) { hud.banner(key !== d.key ? `Key of ${KEYS[key].home}!` : size !== d.size ? `${SIZES[size]}!` : 'Faster!', 1500); sfx('powerUp', { vol: 0.6 }); }
     Object.assign(d, { key, size, steps: now.steps });
-    // Lanes may be taken as soon as they are shown; a jump or a duck has its moment, and the card turns green for it.
-    const z = things[1].find((x) => x.row === now)?.z ?? FAR, lane = LANE_OF[now.action], there = lane === hands.b.lane, hop = lane === undefined;
-    // A jump lasts 1.1s: call it late enough that the player is still airborne at the obstacle.
-    const go = hop && -z < (now.action === 'jump' ? 0.65 : READY) * speed;
-    const doing = go && (now.action === 'jump' ? height > 0 : height < 0);
-    const { hand } = cue(now.action);
-    const phase = !midi.name ? 'offline' : there || doing ? 'hold' : hop && !go ? 'prepare' : 'play';
-    hud.moves(!midi.name ? 'Reconnect your piano' : there ? 'Lane locked · stay here' : doing ? now.action === 'duck' ? 'Keep holding · stay low' : 'Nice jump!' : hop ? go ? now.action === 'jump' ? 'Play now · jump!' : 'Play & hold · duck!' : 'Get ready · wait for NOW' : 'Play to change lane',
-      ACTIONS.map((action) => { const { name, notes } = cue(action); return { action, name, notes, state: action !== now.action ? '' : go || there ? 'go' : 'now' }; }),
-      then ? `NEXT  ${cue(then.action, then).name} · ${{ left: 'left', home: 'middle', right: 'right', jump: 'jump', duck: 'duck' }[then.action]}` : '', z / FAR, midi.name ? hand : [],
-      { phase, seconds: Math.max(0, -z / speed), feedback: t < d.feedbackUntil ? d.feedback : '' });
+    // Done means played, and in time: a lane as soon as it is shown (and while it is held), a jump or a duck close to the obstacle.
+    const z = things[1].find((x) => x.row === now)?.z ?? FAR, left = -z / speed, lane = LANE_OF[now.action], row = now as Coming['row'], was = !!row.done;
+    if (lane !== undefined) row.done = hands.b.lane === lane && (was || played === now.action);
+    else if (now.action === 'jump') row.done = was || (played === 'jump' && left < 1.05);
+    else row.done = height < 0 && left < 1.0 ? true : was && left < 0.15;
+    if (row.done && !was) {
+      const off = left - LEAD[now.action], word = Math.abs(off) < 0.22 ? 'Perfect!' : lane !== undefined && off > 0 ? 'Ready!' : 'Good!';
+      road!.hit(now, runners[1].x); hud.pop(trackX(1) + runners[1].x, 3.3, word, word === 'Perfect!' ? '#7dff7a' : '#ffffff');
+      sfx('confirmation', { vol: 0.35 });
+    } else if (played && played !== now.action && t > 0) hud.pop(trackX(1) + runners[1].x, 3.0, 'Oops', '#ff8a80');
+    const coming = things[1].filter((x) => x.row && !x.taken.length).sort((a, b) => b.z - a.z).map((x) => ({ row: x.row!, z: x.z }));
+    road!.update(dt0, coming, midi.held, speed, g.dist, { x: runners[1].x, y: Math.max(0, ghost.lift) * 2.4 }, t > -2.4 && midi.name !== '');
+    cueNow = { action: now.action, due: left - LEAD[now.action], notes: cue(now.action).hand, apart: skill === 1 ? APART : 0, done: !!row.done };
+    hud.p('h', 1, !midi.name ? 'Plug in your piano' : '');
   };
   // A row has reached runner `p`. True if that settles it; false if it was hit and the usual crash follows.
   const judged = (p: number, th: Thing) => {
     const right = th.cleared;
     if (p) way.pass(th.row!, right); else { d.faced++; if (right) d.cleared++; }
-    if (!right) { d.row[p] = 0; if (p) { d.feedback = 'Fresh start · catch the next one'; d.feedbackUntil = d.time + 1.6; } return false; }
+    if (!right) { d.row[p] = 0; return false; }
     const won = points(++d.row[p]);
     d.scores[p] += won;
-    if (p) { d.feedback = won > 10 ? '★ Five in a row! +20' : `✓ Clear! +${won}`; d.feedbackUntil = d.time + 1.4; }
     hitSound('phaseJump', d.row[p], 0.3); hud.pop(trackX(p) + runners[p].x, 2.4, won > 10 ? `+${won} five in a row!` : `+${won}`, '#fde047');
     return true;
   };
@@ -112,6 +120,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
   return (rawDt: number) => {
     const dt = Math.min(rawDt, 0.05), t = tick(rawDt);
     if (t === null) return;
+    dt0 = dt;
     if (duel) duelTick(t);
     const bonus = chords?.tick(dt, t) ?? 0; // one piano between two runners: it pays both, so the race stays fair
     for (let p = 0; p < n; p++) g.scores[p] += bonus;
@@ -166,6 +175,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
             }
           }
         }
+        if (duel && p && th.kind !== 'coins' && th.z > 1.1 && th.obj.enabled) { th.obj.enabled = false; if (th.cleared) road!.pop(R.x); } // the piano is in front: nothing passes through it
         if (th.z > 12) { th.live = false; th.obj.destroy(); }
       }
       things[p] = list.filter((th) => th.live);
@@ -177,6 +187,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
     world.drive(move, g.dist, dt);
     const rush = Math.min(1, Math.max(0, t / ROUND) * 0.9 + (hard - 1) * 0.15); // how far into its top speed this run is
     crew.after(dt, { move, speed, dist: g.dist, rush });
+    if (duel) { const cam = scene.camera; cam.setPosition(DUEL_CAM.x, DUEL_CAM.y + Math.sin(g.dist * 0.9) * 0.03, DUEL_CAM.z); cam.lookAt(DUEL_CAM.x, DUEL_CAM.look, -12); cam.camera!.fov = 55; }
     if (duel) { hud('s0', players[0].present ? `🏃 ${duel.names[0]} ${d.scores[0]}` : 'Step into view'); hud('s1', `🎹 ${duel.names[1]} ${d.scores[1]}`); }
     else scoreHud(hud, n, g.scores);
   };
