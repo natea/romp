@@ -55,6 +55,8 @@ const linear = (hex: string) => {
 // ---- things a round owns, freed when it ends -------------------------------------------------------------------------
 let owned: { destroy: () => void }[] = [];
 export const own = <T extends { destroy: () => void }>(thing: T) => (owned.push(thing), thing);
+// Things made inside `keep` belong to nobody's round: the menus' world is built once and outlives every game.
+export const keep = <T,>(make: () => T): T => { const was = owned; owned = []; try { return make(); } finally { owned = was; } };
 
 // ---- materials ------------------------------------------------------------------------------------------------------
 type Look = { opacity?: number; twoSided?: boolean; emissive?: string; glow?: number; fog?: boolean };

@@ -9,18 +9,19 @@ import { loadAudio } from './audio.ts';
 import { connectMidi, onNotes } from './midi.ts';
 import { KEYS, SKILLS } from './duel.ts';
 import { useMidiStatus, usePianoName } from './piano.tsx';
+import type { Mood } from './lobby.ts';
 import { PLAYER_COLORS, Shell, audio, effects, jingle, play, say, sfx, type Playable } from './stage.tsx';
 // The public demo includes two games, loaded on demand.
 const Slice = play(() => import('./games/slice.ts')), Run = play(() => import('./games/run.ts'));
 
 type GameMode = { id: string; name: string; blurb: string }; // id '' is the standard mode
 // `team`: the game knows how to be played by two as one team (a shared score); otherwise two players are always rivals.
-type Game = { id: string; name: string; icon: string; tone: [string, string]; blurb: string; how: string; maxPlayers: 1 | 2; Play: Playable; modes?: GameMode[]; team?: boolean; crew?: boolean; duel?: boolean }; // crew: two players are ALWAYS one team (there is no versus)
+type Game = { id: string; name: string; icon: string; demos: [string, string][]; tone: [string, string]; blurb: string; how: string; maxPlayers: 1 | 2; Play: Playable; modes?: GameMode[]; team?: boolean; crew?: boolean; duel?: boolean }; // crew: two players are ALWAYS one team (there is no versus)
 // The library. A new game = one component + one row here (+ its star goals in meta.ts). maxPlayers 2 only for
 // compact-footprint games (PLAN §3); a wide game is still playable by two through "Take turns".
 const GAMES: Game[] = [
-  { id: 'run', duel: true, name: 'Run', icon: '🏃', tone: ['#ff8a3d', '#ff3d6e'], blurb: 'Endless runner. Lean, jump, duck.', how: 'Lean left or right to change lane. Jump the barrels and duck the beams. Never run into a crate stack. Grab coins and power-ups in the lanes.', maxPlayers: 2, Play: Run },
-  { id: 'slice', name: 'Slice', icon: '🍉', tone: ['#3ddc84', '#0e9aa7'], blurb: 'Cut the fruit, dodge the bombs.', how: 'Swipe fast through the fruit. One swing through three or more pays extra, and so does a really hard cut. Glowing bananas are power-ups. Never touch a bomb.', maxPlayers: 2, Play: Slice, team: true,
+  { id: 'run', duel: true, name: 'Run', icon: '🏃', demos: [['lean', 'Lean'], ['jump', 'Jump'], ['duck', 'Duck']], tone: ['#ff8a3d', '#ff3d6e'], blurb: 'Endless runner. Lean, jump, duck.', how: 'Lean left or right to change lane. Jump the barrels and duck the beams. Never run into a crate stack. Grab coins and power-ups in the lanes.', maxPlayers: 2, Play: Run },
+  { id: 'slice', name: 'Slice', icon: '🍉', demos: [['cut', 'Swipe'], ['combo', 'Three in one'], ['bomb', 'Never a bomb']], tone: ['#3ddc84', '#0e9aa7'], blurb: 'Cut the fruit, dodge the bombs.', how: 'Swipe fast through the fruit. One swing through three or more pays extra, and so does a really hard cut. Glowing bananas are power-ups. Never touch a bomb.', maxPlayers: 2, Play: Slice, team: true,
     modes: [{ id: '', name: 'Arcade', blurb: '60 seconds, power-ups, bombs cost points' }, { id: 'classic', name: 'Classic', blurb: 'Three lives. Drop a fruit or hit a bomb and lose one' }, { id: 'zen', name: 'Zen', blurb: '90 calm seconds, no bombs. A good cool-down' }] },
 ];
 const NAMES = Object.fromEntries(GAMES.map((g) => [g.id, g.name]));
@@ -28,13 +29,11 @@ const BADGE_ICON: Record<string, string> = { first: '👟', explorer: '🧭', ce
 
 const MODES = { solo: 'Solo', together: 'Together', turns: 'Take turns', duel: '🎹 Duel' } as const;
 // Chord Duel: one person runs, the other plays the piano; then they swap. Each round's two scores are [runner, musician].
-const DUEL_HOW = ['Both of you meet the same obstacles. One runs, one plays what the screen shows', 'In C, single notes: C is the middle lane, B left, D right. D♯ jumps, B♭ ducks', 'The runner moves the moment you play: time your jumps and ducks', 'Do well and it moves on, a little faster for both. Then swap seats'];
-const choice = (names: string[], at: number, pick: (k: number) => void) => <div className="seg">{names.map((name, k) => <button key={name} aria-pressed={at === k} onClick={() => pick(k)}>{name}</button>)}</div>;
 const PACES = ['Gentle', 'Normal', 'Fast'];
 type Mode = keyof typeof MODES;
 type Reward = { stars: number; xp: number; newBest: boolean; levelUp: number; badges: string[]; challenges: string[] };
 type Round = { game: Game; stage: number; mode: string; turn: number; scores: number[]; points: number[]; rewards: Reward[]; notes: string[][] };
-type Screen = { at: 'start' | 'home' | 'stats' | 'badges' | 'tracking' } | { at: 'brief'; game: Game; stage: number; mode: string } | ({ at: 'play' | 'next' | 'results' } & Round);
+type Screen = { at: 'start' | 'home' | 'more' | 'players' | 'quests' | 'stats' | 'badges' | 'tracking' } | { at: 'brief'; game: Game; stage: number; mode: string } | ({ at: 'play' | 'next' | 'results' } & Round);
 
 const vars = (v: Record<string, string | number>) => v as CSSProperties; // CSS custom properties for inline style
 const toneOf = (g: Game) => vars({ '--a': g.tone[0], '--b': g.tone[1] });
@@ -51,6 +50,25 @@ const Backdrop = ({ ingame }: { ingame: boolean }) => (
     <div className="blob a" /><div className="blob b" /><div className="blob c" />
     {!ingame && BITS.map((style, i) => <div key={i} className="bit" style={style} />)}
   </div>
+);
+
+
+// The menus stand in the games' own world (lobby.ts), drawn behind the page; fetched after the first paint.
+function World({ mood }: { mood: Mood }) {
+  const host = useRef<HTMLDivElement>(null), api = useRef<{ set: (m: Mood) => void } | null>(null), now = useRef(mood);
+  now.current = mood;
+  useEffect(() => {
+    let gone = false, it: { hide: () => void } | null = null;
+    void import('./lobby.ts').then((m) => m.lobby()).then((l) => { if (gone) return; it = l; api.current = l; l.set(now.current); l.show(host.current!); document.body.classList.add('live'); }).catch((e) => console.error('menu world failed', e));
+    return () => { gone = true; api.current = null; it?.hide(); document.body.classList.remove('live'); };
+  }, []);
+  useEffect(() => api.current?.set(mood), [JSON.stringify(mood)]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <div className="world" ref={host} />;
+}
+// The game's robot, as a face: what a player is on every menu.
+const Bot = ({ tone }: { tone: string }) => (
+  <svg className="bot" viewBox="0 0 40 40"><line x1="20" y1="3" x2="20" y2="9" stroke="#1b1145" strokeWidth="3" /><circle cx="20" cy="4" r="3.2" fill="#ffd93d" stroke="#1b1145" strokeWidth="2" />
+    <rect x="4" y="9" width="32" height="27" rx="10" fill={tone} stroke="#1b1145" strokeWidth="3" /><rect x="9" y="15" width="22" height="13" rx="6" fill="#1b1145" /><circle cx="15" cy="21.5" r="2.8" fill="#7df9ff" /><circle cx="25" cy="21.5" r="2.8" fill="#7df9ff" /></svg>
 );
 
 // Avatar whose ring is the XP bar: it fills toward the next level.
@@ -268,7 +286,7 @@ function Fps() {
 function PianoStatus() {
   const status = useMidiStatus(), name = usePianoName();
   const text = name || { off: 'Connect piano', asking: 'Allow MIDI…', ready: 'Plug in a piano', blocked: 'MIDI blocked', unsupported: 'No MIDI here' }[status];
-  return <button className="ghost piano-status" title={text} onClick={() => void connectMidi()}>🎹 {text}</button>;
+  return <button className="piano-status" title={text} onClick={() => void connectMidi()}><em>🎹</em>{text}</button>;
 }
 function TrackerDetail() {
   const [, tick] = useState(0);
@@ -288,6 +306,7 @@ function App() {
   const [paused, setPaused] = useState(false), piano = usePianoName() !== '';
   const [coop, setCoop] = useState(true); // two players: one team by default — it is what brings a couple back; rivals by choice
   const [duelSkill, setDuelSkill] = useState([0, 0]), [duelLevel, setDuelLevel] = useState([0, 0]), [duelPace, setDuelPace] = useState([1, 1]); // per person: what they practise at the piano, the key (one past the last: all of them in turn), and the track's pace (a stage) when they run
+  const [sheet, setSheet] = useState(''), [duelTab, setDuelTab] = useState<'piano' | 'key' | 'pace'>('piano'), before = useRef<Mode>('solo'); // an open options sheet; where Duel was entered from
   const duel = mode === 'duel';
   const n = mode === 'together' ? 2 : 1; // bodies tracked at once; "turns" is two people, one at a time
   const energy0 = useRef([0, 0]);
@@ -311,7 +330,8 @@ function App() {
   const update = (next: typeof db) => { save(next); setDb(next); };
   const go = (s: Screen) => {
     if (s.at === 'play') energy0.current = players.map((p) => p.energy);
-    if (s.at === 'brief') s.game.Play.warm(); // fetch the renderer and this game's code while the player reads how to play
+    if (s.at === 'brief') s.game.Play.warm();
+    if (s.at !== 'brief') setSheet(''); // fetch the renderer and this game's code while the player reads how to play
     setScreen(s);
   };
   const chooseMode = (m: Mode) => { setMode(m); setPlayers(m === 'together' ? 2 : 1); };
@@ -381,182 +401,231 @@ function App() {
   // A stage is open if any of the people about to play has opened it.
   const open = (game: Game, gameMode = '') => Math.max(...slots.map((i) => unlockedStage(db.sessions, name(i), game.id, variantOf(gameMode, teamOf(game)))));
   const party = screen.at === 'results' && screen.rewards.some((r) => r.stars === 3 || r.levelUp || r.newBest);
+  const home = () => { setSheet(''); if (duel) chooseMode(before.current); go({ at: 'home' }); };
+  const pickDuel = () => { if (!duel) before.current = mode; chooseMode('duel'); setWho((w) => (w[0] === w[1] ? [w[0], (w[0] + 1) % db.profiles.length] : w)); go({ at: 'brief', game: GAMES[0], stage: 1, mode: 'duel' }); };
+  const mood: Mood = screen.at === 'results' ? { shot: 'podium', two: screen.scores.length === 2, cheer: party || screen.rewards.some((r) => r.stars > 0), winner: screen.scores.length === 2 && !teamOf(screen.game) && screen.scores[0] !== screen.scores[1] ? (screen.scores[0] > screen.scores[1] ? 0 : 1) : -1 }
+    : screen.at === 'next' ? { shot: 'swap', two: true } : screen.at === 'start' ? { shot: 'title' } : { shot: 'sky' };
+  const back = (to = home) => <button className="back" onClick={to}>← Back</button>;
   return (
     <Shell.Provider value={shell}>
       <video className={screen.at === 'tracking' ? 'mirror bright' : 'mirror'} ref={video} muted playsInline />
       {screen.at !== 'tracking' && <Backdrop ingame={screen.at === 'play'} />}
+      {screen.at !== 'tracking' && screen.at !== 'play' && <World mood={mood} />}
       {screen.at === 'start' && (
-        <div className="screen" style={{ alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: '2rem' }}>
-          <Logo huge />
-          <h2>Romp Demo · Run and Slice</h2>
-          <p className="dim">Two motion games with basic camera tracking.</p>
-          <div className="row" style={{ justifyContent: 'center' }}>
-            {['📺 Stand the tablet under the TV', '🚶 Step back till your whole body shows', '✊ Point at a button, close your fist to press'].map((t) => <span className="goal" key={t}>{t}</span>)}
+        <div className="screen title">
+          <div className="title-side">
+            <Logo huge />
+            <p className="loud tagline">Move to play!</p>
+            <button className="primary giant" onClick={start}>Start</button>
+            {error && <p className="error">{error}</p>}
           </div>
-          <button className="primary giant" onClick={start}>Start</button>
-          {error && <p className="error">{error}</p>}
+          <div className="tips">{['📺 Tablet under the TV', '🚶 Step back: show your feet', '✊ Point, then make a fist'].map((t) => <span key={t}>{t}</span>)}</div>
+          <small className="credit">Romp demo · original game by @yem.cube on Instagram</small>
         </div>
       )}
       {screen.at === 'home' && (
-        <div className="screen">
-          <div className="row">
-            <Logo /><span className="pill">Demo</span>
-            <p className="dim num grow" style={{ paddingLeft: '1rem' }}><Fps /></p>
-            <PianoStatus />
-            <button className="ghost" onClick={toggleFx}>✨ Glow {fx ? 'on' : 'off'}</button>
-            <button className="ghost" onClick={() => go({ at: 'tracking' })}>🎯 Tracking</button>
-            <button className="ghost" onClick={() => go({ at: 'badges' })}>🏅 Badges</button>
-            <button className="ghost" onClick={() => go({ at: 'stats' })}>📊 Stats</button>
-          </div>
-          <div className="top">
-            <div className="panel">
-              <div className="seg">
-                {(Object.keys(MODES) as Mode[]).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => chooseMode(m)}>{MODES[m]}</button>)}
-              </div>
-              {slots.map((i) => (
-                <div className="row" key={i} style={{ flexWrap: 'nowrap' }}>
-                  <Player sessions={db.sessions} who={name(i)} tone={PLAYER_COLORS[i]} />
-                  <span className="grow" />
-                  <button className="ghost" onClick={() => cycle(i)}>Switch</button>
-                  <button className="ghost" onClick={() => rename(i)}>Rename</button>
-                </div>
-              ))}
-              {clash && <p className="error">Pick two different players.</p>}
-            </div>
-            <div className="panel">
-              <h2>🎯 Daily quests · {name(0)}</h2>
-              {dailyChallenges(db.sessions, name(0), NAMES).map((c) => (
-                <div key={c.id} className={c.done ? 'quest done' : 'quest'}>
-                  <span className="tick">{c.done ? '✓' : ''}</span>
-                  <span className="what num">{c.text} <span className="dim">{c.have} / {c.goal}</span></span>
-                  <span className="xp">+{CHALLENGE_XP} XP</span>
-                  <span className="meter"><i style={{ width: `${(100 * c.have) / c.goal}%` }} /></span>
-                </div>
-              ))}
-            </div>
-          </div>
+        <div className="screen home">
+          <div className="bar"><Logo /><h1 className="loud grow">Pick a game!</h1><button className="chip" onClick={() => go({ at: 'more' })}>☰ More</button></div>
           <div className="cards">
-            {GAMES.filter((g) => g.maxPlayers >= n && (!duel || g.duel)).map((g, i) => (
-              <button className="card" key={g.id} style={{ ...toneOf(g), ...vars({ '--i': i }) }} disabled={clash} onClick={() => go({ at: 'brief', game: g, stage: duel ? 1 : open(g), mode: duel ? 'duel' : '' })}>
-                <span className="icon">{duel ? '🎹' : g.icon}</span>
-                <b>{duel ? 'Chord Duel' : g.name}</b>
-                <small>{duel ? 'The same course, side by side: one runs it, one plays it.' : g.blurb}</small>
-                <span className="meta num"><span className="pill">{duel ? '2 players' : `Stage ${open(g)}`}</span>{!duel && <Stars n={bestStars(db.sessions, name(0), g.id, open(g))} />}</span>
+            {GAMES.filter((g) => g.maxPlayers >= n).map((g, i) => (
+              <button className="card" key={g.id} style={{ ...toneOf(g), ...vars({ '--i': i }) }} disabled={clash} onClick={() => go({ at: 'brief', game: g, stage: open(g), mode: '' })}>
+                <span className="view" data-view={g.id} />
+                <span className="tag num">Stage {open(g)} <Stars n={bestStars(db.sessions, name(0), g.id, open(g))} /></span>
+                <b className="loud">{g.name}</b>
               </button>
+            ))}
+            <button className="card" style={{ ...vars({ '--a': '#8b5cf6', '--b': '#ec4899', '--i': 2 }) }} onClick={pickDuel}>
+              <span className="view" data-view="duel" />
+              <span className="tag">{piano ? '🎹 2 players' : '🎹 Needs a piano'}</span>
+              <b className="loud">Duel</b>
+            </button>
+          </div>
+          <div className="who">
+            <div className="seg big">
+              {(['solo', 'together', 'turns'] as Mode[]).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => chooseMode(m)}><span className="bots">{(m === 'solo' ? [0] : [0, 1]).map((k) => <Bot key={k} tone={PLAYER_COLORS[k]} />)}</span>{MODES[m]}</button>)}
+            </div>
+            <button className="chip players" onClick={() => go({ at: 'players' })}>{slots.map((i) => <span key={i}><Bot tone={PLAYER_COLORS[i]} />{name(i)}</span>)}</button>
+          </div>
+          {clash && <p className="error center">Pick two different players: press the names.</p>}
+        </div>
+      )}
+      {screen.at === 'more' && (
+        <div className="screen">
+          <div className="bar">{back()}<h1 className="loud grow">More</h1></div>
+          <div className="tiles">
+            <button onClick={() => go({ at: 'players' })}><em>🙋</em>Players</button>
+            <button onClick={() => go({ at: 'quests' })}><em>🎯</em>Quests</button>
+            <button onClick={() => go({ at: 'badges' })}><em>🏅</em>Badges</button>
+            <button onClick={() => go({ at: 'stats' })}><em>📊</em>Stats</button>
+            <PianoStatus />
+            <button onClick={() => go({ at: 'tracking' })}><em>🎯</em>Tracking</button>
+            <button onClick={toggleFx}><em>✨</em>Glow {fx ? 'on' : 'off'}</button>
+          </div>
+          <p className="dim center num"><Fps /></p>
+        </div>
+      )}
+      {screen.at === 'players' && (
+        <div className="screen">
+          <div className="bar">{back(() => go({ at: 'home' }))}<h1 className="loud grow">Who is playing?</h1></div>
+          <div className="people">
+            {[0, 1].map((i) => (
+              <div className="panel person" key={i} style={vars({ '--tone': PLAYER_COLORS[i] })}>
+                <h2>Player {i + 1}</h2>
+                <Player sessions={db.sessions} who={name(i)} tone={PLAYER_COLORS[i]} />
+                <div className="row"><button onClick={() => cycle(i)}>Switch</button><button onClick={() => rename(i)}>Rename</button></div>
+              </div>
+            ))}
+          </div>
+          {clash && <p className="error center">Pick two different players.</p>}
+        </div>
+      )}
+      {screen.at === 'quests' && (
+        <div className="screen">
+          <div className="bar">{back(() => go({ at: 'more' }))}<h1 className="loud grow">Today's quests · {name(0)}</h1></div>
+          <div className="panel quests">
+            {dailyChallenges(db.sessions, name(0), NAMES).map((c) => (
+              <div key={c.id} className={c.done ? 'quest done' : 'quest'}>
+                <span className="tick">{c.done ? '✓' : ''}</span>
+                <span className="what num">{c.text} <span className="dim">{c.have} / {c.goal}</span></span>
+                <span className="xp">+{CHALLENGE_XP} XP</span>
+                <span className="meter"><i style={{ width: `${(100 * c.have) / c.goal}%` }} /></span>
+              </div>
             ))}
           </div>
         </div>
       )}
-      {screen.at === 'brief' && (() => {
-        const { game } = screen, team = teamOf(game), variant = variantOf(screen.mode, team), opened = open(game, screen.mode);
+      {screen.at === 'brief' && !duel && (() => {
+        const { game } = screen, team = teamOf(game), variant = variantOf(screen.mode, team), opened = open(game, screen.mode), stars = bestStars(db.sessions, name(0), game.id, screen.stage, variant);
+        const summary = [`Stage ${screen.stage}`, game.modes?.find((m) => m.id === screen.mode)?.name, n === 2 && game.team && !game.crew ? (coop ? 'Team' : 'Versus') : ''].filter(Boolean).join(' · ');
         return (
-          <div className="screen" style={toneOf(game)}>
-            <div className="row"><h1 className="grow">{duel ? 'Chord Duel' : game.name}</h1><button className="ghost" onClick={() => go({ at: 'home' })}>← Back</button></div>
-            <div className="brief">
-              <div className="hero"><span>{duel ? '🎹' : game.icon}</span></div>
-              <div className="col" style={{ gap: '1.3rem' }}>
-                <div className="steps">{(duel ? DUEL_HOW : game.how.split('. ')).map((step, i) => <p key={i} style={vars({ '--i': i })}>{step.replace(/\.$/, '')}</p>)}</div>
-                {(game.modes || (n === 2 && game.team && !game.crew)) && (
-                  <div className="row">
-                    {game.modes && <div className="seg">{game.modes.map((m) => <button key={m.id} aria-pressed={screen.mode === m.id} onClick={() => go({ ...screen, mode: m.id, stage: Math.min(screen.stage, open(game, m.id)) })}>{m.name}</button>)}</div>}
-                    {n === 2 && game.team && !game.crew && <div className="seg"><button aria-pressed={coop} onClick={() => setCoop(true)}>🤝 Team</button><button aria-pressed={!coop} onClick={() => setCoop(false)}>⚔️ Versus</button></div>}
-                    <span className="dim">{[game.modes?.find((m) => m.id === screen.mode)?.blurb, n === 2 && game.team ? (team ? 'One shared score: you win or lose together' : 'Highest score wins') : ''].filter(Boolean).join(' · ')}</span>
-                  </div>
-                )}
-                {duel && <p className="dim">🎹 What you practise at the piano, and in which key · 🏃 how fast the track is when you run</p>}
-                {duel && [0, 1].map((i) => (
-                  <div className="duel-set" key={i}>
-                    <b style={{ color: PLAYER_COLORS[i] }}>{name(i)}</b>
-                    <div className="row">
-                      <span className="dim">🎹</span>
-                      {choice(SKILLS, duelSkill[i], (k) => setDuelSkill((v) => v.map((old, j) => (j === i ? k : old))))}
-                    </div>
-                    <div className="row">
-                      <span className="dim">in</span>
-                      {choice([...KEYS.map((key) => key.home), 'All keys'], duelLevel[i], (k) => setDuelLevel((v) => v.map((old, j) => (j === i ? k : old))))}
-                      <span className="dim">🏃</span>
-                      {choice(PACES, duelPace[i] - 1, (k) => setDuelPace((v) => v.map((old, j) => (j === i ? k + 1 : old))))}
-                    </div>
-                  </div>
-                ))}
-                {!duel && <div className="path">
-                  {Array.from({ length: STAGES }, (_, k) => k + 1).map((st) => (
-                    <span key={st} className="row" style={{ gap: 0 }}>
-                      {st > 1 && <span className={st <= opened ? 'link open' : 'link'} />}
-                      <button className="node" aria-pressed={screen.stage === st} disabled={st > opened} onClick={() => go({ ...screen, stage: st })}>
-                        {st > opened ? '🔒' : st}
-                        {st <= opened && <small><Stars n={bestStars(db.sessions, name(0), game.id, st, variant)} /></small>}
-                      </button>
-                    </span>
-                  ))}
-                </div>}
-                {!duel && <div className="goals num">
-                  {starGoals(game.id, screen.stage, variant).map((goal, k) => <span className="goal" key={k}><Stars n={k + 1} /> {goal}</span>)}
-                  <span className="dim">Two stars open the next stage · best here {bestScore(db.sessions, name(0), game.id, screen.stage, variant)}</span>
-                </div>}
-                <div className="row"><button className="primary giant" disabled={duel && !piano} onClick={() => play(game, Math.min(screen.stage, opened), screen.mode)}>Play</button>{duel && <span className="goal">{piano ? `${name(0)} runs first, ${name(1)} plays` : '🎹 Plug in a MIDI piano to play'}</span>}{piano && !duel && <span className="goal">🎹 Play the chord on screen for bonus points</span>}</div>
-              </div>
+          <div className="screen howto" style={toneOf(game)}>
+            <div className="bar">{back()}<h1 className="loud grow">{game.name}</h1></div>
+            <div className="demos">{game.demos.map(([view, word], i) => <div className="demo" key={view} style={vars({ '--i': i })}><span className="view" data-view={view} /><b className="loud">{word}</b></div>)}</div>
+            <div className="go">
+              <button className="chip" onClick={() => setSheet('options')}>⚙️ {summary} <Stars n={stars} /></button>
+              <button className="primary giant" onClick={() => play(game, Math.min(screen.stage, opened), screen.mode)}>Play</button>
+              {piano ? <span className="chip quiet">🎹 Play the chord on screen for bonus points</span> : <span className="chip quiet num">Best {bestScore(db.sessions, name(0), game.id, screen.stage, variant)}</span>}
             </div>
+            {sheet === 'options' && (
+              <div className="sheet" onClick={(e) => e.target === e.currentTarget && setSheet('')}>
+                <div className="panel">
+                  <h2 className="loud">Stage</h2>
+                  <div className="path">
+                    {Array.from({ length: STAGES }, (_, k) => k + 1).map((st) => (
+                      <span key={st} className="row" style={{ gap: 0 }}>
+                        {st > 1 && <span className={st <= opened ? 'link open' : 'link'} />}
+                        <button className="node" aria-pressed={screen.stage === st} disabled={st > opened} onClick={() => go({ ...screen, stage: st })}>
+                          {st > opened ? '🔒' : st}
+                          {st <= opened && <small><Stars n={bestStars(db.sessions, name(0), game.id, st, variant)} /></small>}
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="goals num">{starGoals(game.id, screen.stage, variant).map((goal, k) => <span className="goal" key={k}><Stars n={k + 1} /> {goal}</span>)}</div>
+                  <p className="dim">Two stars open the next stage · best here {bestScore(db.sessions, name(0), game.id, screen.stage, variant)}</p>
+                  {game.modes && <div className="seg big">{game.modes.map((m) => <button key={m.id} aria-pressed={screen.mode === m.id} onClick={() => go({ ...screen, mode: m.id, stage: Math.min(screen.stage, open(game, m.id)) })}>{m.name}</button>)}</div>}
+                  {game.modes && <p className="dim">{game.modes.find((m) => m.id === screen.mode)?.blurb}</p>}
+                  {n === 2 && game.team && !game.crew && <><div className="seg big"><button aria-pressed={coop} onClick={() => setCoop(true)}>🤝 Team</button><button aria-pressed={!coop} onClick={() => setCoop(false)}>⚔️ Versus</button></div><p className="dim">{team ? 'One shared score: you win or lose together' : 'Highest score wins'}</p></>}
+                  <button className="primary" onClick={() => setSheet('')}>Done</button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+      {screen.at === 'brief' && duel && (() => {
+        const runner = 0, musician = 1, edit = sheet.startsWith('duel') ? +sheet.slice(4) : -1;
+        const sumUp = (i: number) => `${SKILLS[duelSkill[i]]} · ${[...KEYS.map((key) => key.home), 'All keys'][duelLevel[i]]} · ${PACES[duelPace[i] - 1]}`;
+        return (
+          <div className="screen howto duel">
+            <div className="bar">{back()}<h1 className="loud grow">Chord Duel</h1></div>
+            <div className="demos two">
+              {[[runner, 'run', 'runs first'], [musician, 'keys', 'plays first']].map(([i, view, role]) => (
+                <div className="demo" key={view as string} style={vars({ '--tone': PLAYER_COLORS[i as number] })}>
+                  <span className="view" data-view={view} />
+                  <b className="loud">{name(i as number)} <small>{role}</small></b>
+                  <button className="duel-set chip" onClick={() => setSheet(`duel${i}`)}>⚙️ {sumUp(i as number)}</button>
+                </div>
+              ))}
+            </div>
+            <div className="go">
+              <span className="chip quiet">Play a note, the runner moves. Then swap!</span>
+              {piano ? <button className="primary giant" onClick={() => play(screen.game, 1, 'duel')}>Play</button> : <button className="primary giant" onClick={() => void connectMidi()}>🎹 Connect piano</button>}
+              <span className="chip quiet">{piano ? '🎹 Piano ready' : 'Plug in a MIDI piano'}</span>
+            </div>
+            {edit >= 0 && (
+              <div className="sheet" onClick={(e) => e.target === e.currentTarget && setSheet('')}>
+                <div className="panel" style={vars({ '--tone': PLAYER_COLORS[edit] })}>
+                  <h2 className="loud">{name(edit)}</h2>
+                  <div className="seg big tabs">{(['piano', 'key', 'pace'] as const).map((tab) => <button key={tab} aria-pressed={duelTab === tab} onClick={() => setDuelTab(tab)}>{{ piano: '🎹 At the piano', key: '🎼 Key', pace: '🏃 Running' }[tab]}</button>)}</div>
+                  <div className="opts">
+                    {duelTab === 'piano' && SKILLS.map((s, k) => <button key={s} aria-pressed={duelSkill[edit] === k} onClick={() => setDuelSkill((v) => v.map((old, j) => (j === edit ? k : old)))}>{s}</button>)}
+                    {duelTab === 'key' && [...KEYS.map((key) => key.home), 'All keys'].map((s, k) => <button key={s} aria-pressed={duelLevel[edit] === k} onClick={() => setDuelLevel((v) => v.map((old, j) => (j === edit ? k : old)))}>{s}</button>)}
+                    {duelTab === 'pace' && PACES.map((s, k) => <button key={s} aria-pressed={duelPace[edit] === k + 1} onClick={() => setDuelPace((v) => v.map((old, j) => (j === edit ? k + 1 : old)))}>{s}</button>)}
+                  </div>
+                  <button className="primary" onClick={() => setSheet('')}>Done</button>
+                </div>
+              </div>
+            )}
           </div>
         );
       })()}
       {screen.at === 'play' && <screen.game.Play key={screen.turn} n={n} stage={duel ? duelPace[screen.turn] : screen.stage} duel={duel ? { skill: duelSkill[1 - screen.turn], level: duelLevel[1 - screen.turn] % KEYS.length, roam: duelLevel[1 - screen.turn] === KEYS.length, names: [name(screen.turn), name(1 - screen.turn)] } : undefined} mode={screen.mode} team={teamOf(screen.game)} best={bestScore(db.sessions, name(mode === 'turns' ? screen.turn : 0), screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))} onEnd={(scores, notes) => finish(screen, scores, notes)} />}
       {screen.at === 'play' && paused && (
         <div className="pause">
-          <div className="panel">
-            <h1>Paused</h1>
-            <p className="muted">Leave {screen.game.name} and go back to home? This round will not be saved.</p>
-            <div className="row" style={{ justifyContent: 'center' }}>
-              <button className="primary" onClick={resume}>Keep playing</button>
-              <button onClick={() => { resume(); go({ at: 'home' }); }}>Back to home</button>
-            </div>
+          <h1 className="loud">Paused</h1>
+          <div className="row">
+            <button className="primary giant" onClick={resume}>Keep playing</button>
+            <button className="big" onClick={() => { resume(); home(); }}>Home</button>
           </div>
+          <p className="loud small">This round will not be saved if you leave.</p>
         </div>
       )}
       {screen.at === 'next' && (
-        <div className="screen" style={{ alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
-          {duel
-            ? <><h1>{name(0)} <span className="crown num">{screen.scores[0]}</span> · {name(1)} <span className="crown num">{screen.scores[1]}</span></h1><h2>Swap seats! {name(1)} runs, {name(0)} plays the piano.</h2></>
-            : <><h1>{name(0)} scored <span className="crown num">{screen.scores[0]}</span></h1><h2>{name(1)}, you are up! {name(0)}, step out of view.</h2></>}
+        <div className="screen swap">
+          <h1 className="loud huge">Swap!</h1>
+          <div className="halves num">{[0, 1].map((i) => <div key={i} style={vars({ '--tone': PLAYER_COLORS[i] })}><b className="loud">{name(i)}</b><span className="loud score">{screen.scores[i] ?? 0}</span></div>)}</div>
+          <h2 className="loud">{duel ? `${name(1)} runs · ${name(0)} plays the piano` : `${name(1)}, you are up! ${name(0)}, step out of view.`}</h2>
           <button className="primary giant" onClick={() => go({ ...screen, at: 'play' })}>Ready</button>
         </div>
       )}
-      {screen.at === 'results' && (
-        <div className="screen" style={{ alignItems: 'center' }}>
-          {party && <Confetti />}
-          <h1>{duel ? '🎹 Chord Duel' : <>{screen.game.icon} {screen.game.name}{screen.mode ? ` ${screen.game.modes?.find((m) => m.id === screen.mode)?.name}` : ''} · stage {screen.stage}{teamOf(screen.game) ? ' · team' : ''}</>}</h1>
-          <div className="results">
-            {screen.scores.map((score, i) => {
-              const r = screen.rewards[i], top = screen.scores.length === 2 && score > screen.scores[1 - i] && !teamOf(screen.game);
-              let toast = 0;
-              return (
-                <div className="panel result" key={i} style={vars({ '--tone': PLAYER_COLORS[i] })}>
-                  <h2>{top && <span className="crown">👑 </span>}{name(i)}</h2>
-                  <p className="score num"><CountUp to={score} /></p>
-                  <div className="bigstars">{[0, 1, 2].map((k) => <span key={k} className={k < r.stars ? 'on' : ''} style={vars({ '--i': k })}>★</span>)}</div>
-                  {screen.notes[i]?.length > 0 && <p className="dim num notes">{screen.notes[i].join(' · ')}</p>}
-                  <p className="num">+{r.xp} XP <span className="dim">· +{screen.points[i]} activity points</span></p>
-                  <Player sessions={db.sessions} who={name(i)} tone={PLAYER_COLORS[i]} />
-                  {r.newBest && <p className="toast gold" style={vars({ '--i': toast++ })}>🏆 New best!</p>}
-                  {r.levelUp > 0 && <p className="toast pink" style={vars({ '--i': toast++ })}>⬆️ Level up! You are level {r.levelUp}</p>}
-                  {r.challenges.map((c) => <p key={c} className="toast green" style={vars({ '--i': toast++ })}>🎯 Quest done: {c}</p>)}
-                  {r.badges.map((b) => <p key={b} className="toast gold" style={vars({ '--i': toast++ })}>{BADGE_ICON[b]} Badge: {BADGES.find((x) => x.id === b)!.name}</p>)}
-                  {r.stars < 3 && <p className="dim num">Next star at {starGoals(screen.game.id, screen.stage, variantOf(screen.mode, teamOf(screen.game)))[r.stars]}</p>}
-                </div>
-              );
-            })}
+      {screen.at === 'results' && (() => {
+        const two = screen.scores.length === 2, team = teamOf(screen.game), variant = variantOf(screen.mode, team), goals = starGoals(screen.game.id, screen.stage, variant);
+        const title = duel ? 'Chord Duel' : `${screen.game.name}${screen.mode ? ` ${screen.game.modes?.find((m) => m.id === screen.mode)?.name}` : ''} · stage ${screen.stage}`;
+        const head = !two ? '' : team ? 'Team score!' : screen.scores[0] === screen.scores[1] ? 'A draw!' : `${name(screen.scores[0] > screen.scores[1] ? 0 : 1)} wins!`;
+        const nextStage = !duel && screen.stage < open(screen.game, screen.mode);
+        const side = (i: number) => {
+          const r = screen.rewards[i], score = screen.scores[i];
+          const news = [r.levelUp > 0 && `⬆️ Level ${r.levelUp}!`, r.newBest && '🏆 New best!', ...r.badges.map((b) => `${BADGE_ICON[b]} ${BADGES.find((x) => x.id === b)!.name}`), ...r.challenges.map((c) => `🎯 ${c}`)].filter(Boolean) as string[];
+          return (
+            <div className="tally" key={i} style={vars({ '--tone': PLAYER_COLORS[i] })}>
+              {two && <b className="loud who-name">{name(i)}</b>}
+              <p className="loud score num"><CountUp to={score} /></p>
+              <div className="bigstars">{[0, 1, 2].map((k) => <span key={k} className={k < r.stars ? 'on' : ''} style={vars({ '--i': k })}>★</span>)}</div>
+              {r.stars < 3 && !duel && <p className="loud small num">{goals[r.stars] - score} more for {r.stars + 1} ★</p>}
+              {news.slice(0, 3).map((t, k) => <p key={t} className="toast gold" style={vars({ '--i': k })}>{t}</p>)}
+              <p className="dim num">+{r.xp} XP{screen.notes[i]?.length ? ` · ${screen.notes[i].join(' · ')}` : ''}</p>
+            </div>
+          );
+        };
+        return (
+          <div className={two ? 'screen finish two' : 'screen finish'}>
+            {party && <Confetti />}
+            <span className="chip quiet title-chip">{title}</span>
+            {head && <h1 className="loud huge">{head}</h1>}
+            <div className="tallies">{(team ? [0] : screen.scores.map((_, i) => i)).map(side)}</div>
+            <div className="go">
+              <button className={nextStage ? 'big' : 'primary giant'} onClick={() => play(screen.game, screen.stage, screen.mode)}>{nextStage ? 'Again' : 'Play again'}</button>
+              {nextStage && <button className="primary giant" onClick={() => play(screen.game, screen.stage + 1, screen.mode)}>Next stage →</button>}
+              <button className="big" onClick={home}>Home</button>
+            </div>
           </div>
-          <div className="row" style={{ justifyContent: 'center' }}>
-            <button className="primary" onClick={() => play(screen.game, screen.stage, screen.mode)}>Play again</button>
-            {!duel && screen.stage < open(screen.game, screen.mode) && <button onClick={() => play(screen.game, screen.stage + 1, screen.mode)}>Next stage →</button>}
-            <button onClick={() => go({ at: 'home' })}>Home</button>
-          </div>
-        </div>
-      )}
+        );
+      })()}
       {screen.at === 'tracking' && (
         <div className="screen">
           <TrackingView />
-          <div className="row"><h1 className="grow">🎯 Tracking</h1><button className="ghost" onClick={() => go({ at: 'home' })}>← Back</button></div>
+          <div className="row"><h1 className="grow">🎯 Tracking</h1><button className="ghost" onClick={() => go({ at: 'more' })}>← Back</button></div>
           <div className="panel" style={{ maxWidth: '46rem' }}>
             <p className="num"><Fps /></p>
             <p className="dim num">Camera {track.camera || '—'}</p>
@@ -582,7 +651,7 @@ function App() {
       )}
       {screen.at === 'badges' && (
         <div className="screen">
-          <div className="row"><h1 className="grow">🏅 Badges · {name(0)} <span className="dim num">{badgesOf(db.sessions, name(0)).length} / {BADGES.length}</span></h1><button className="ghost" onClick={() => go({ at: 'home' })}>← Back</button></div>
+          <div className="bar">{back(() => go({ at: 'more' }))}<h1 className="loud grow">Badges · {name(0)} <span className="num">{badgesOf(db.sessions, name(0)).length} / {BADGES.length}</span></h1></div>
           <div className="badges">
             {BADGES.map((b, i) => {
               const has = badgesOf(db.sessions, name(0)).includes(b.id);
@@ -593,7 +662,7 @@ function App() {
       )}
       {screen.at === 'stats' && (
         <div className="screen">
-          <div className="row"><h1 className="grow">📊 Stats</h1><button className="ghost" onClick={() => go({ at: 'home' })}>← Back</button></div>
+          <div className="bar">{back(() => go({ at: 'more' }))}<h1 className="loud grow">Stats</h1></div>
           <div className="split">
             <div className="panel">
               <table className="num">

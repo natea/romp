@@ -40,8 +40,9 @@ await p.addInitScript(() => {
 const still = (name) => p.screenshot({ path: join(out, `${name}.png`) });
 const open = async () => { await p.goto(`${url}/${webcam ? '' : '?sim'}`); await p.click('button:has-text("Start")'); await p.waitForTimeout(webcam ? 4000 : 900); };
 const brief = async (game) => {
-  if (game === 'duel') { await p.click('button:has-text("Duel")'); await p.waitForTimeout(300); await p.click('button.card'); await p.waitForTimeout(600);
-    await p.locator('.duel-set').nth(1).locator(`button:has-text("${opt('skill', '3-note chords')}")`).first().click(); await p.locator('.duel-set').nth(0).locator(`button:has-text("${opt('pace', 'Fast')}")`).last().click();
+  if (game === 'duel') { await p.click('button.card:has-text("Duel")'); await p.waitForTimeout(600); // the musician (player 2) picks what to practise, the runner (player 1) the pace
+    await p.locator('.duel-set').nth(1).click(); await p.locator(`.sheet .opts button:has-text("${opt('skill', '3-note chords')}")`).first().click(); await p.click('.sheet button:has-text("Done")');
+    await p.locator('.duel-set').nth(0).click(); await p.click('.sheet .tabs button:has-text("Running")'); await p.locator(`.sheet .opts button:has-text("${opt('pace', 'Fast')}")`).last().click(); await p.click('.sheet button:has-text("Done")');
   } else { if (game.endsWith('2')) await p.click('button:has-text("Together")'); await p.click(`button.card:has-text("${game.startsWith('run') ? 'Run' : 'Slice'}")`); await p.waitForTimeout(600); }
 };
 // The players. Human-ish: they react late, they vary, and with --miss they get things wrong.
@@ -79,8 +80,8 @@ const go = async () => { await p.click('button.giant:has-text("Play")'); await p
 let stats = { scene, secs, size: `${W}x${H}` };
 if (scene === 'menus') {
   await p.goto(`${url}/?sim`); await p.waitForTimeout(900); await still('0-title'); await p.click('button:has-text("Start")'); await p.waitForTimeout(1200); await still('1-home');
-  for (const [k, label] of [['2', 'Together'], ['3', 'Duel']]) { await p.click(`button:has-text("${label}")`); await p.waitForTimeout(700); await still(`${k}-home-${label.toLowerCase()}`); }
-  await p.click('button.card'); await p.waitForTimeout(900); await still('4-duel-setup');
+  await p.click('button:has-text("Together")'); await p.waitForTimeout(700); await still('2-home-together');
+  await p.click('button.card:has-text("Duel")'); await p.waitForTimeout(900); await still('3-duel-setup'); await p.locator('.duel-set').nth(1).click(); await p.waitForTimeout(500); await still('4-duel-options');
   for (const [k, g] of [['5', 'run'], ['6', 'slice']]) { await open(); await brief(g); await p.waitForTimeout(500); await still(`${k}-${g}-brief`); }
   await players(0.1); await go(); await p.waitForTimeout(6000); await p.keyboard.press('Escape'); await p.waitForTimeout(500); await still('7-paused'); await p.click('text=Keep playing'); await p.waitForFunction(() => !document.querySelector('.stage'), null, { timeout: 110000 }); await p.waitForTimeout(600); await still('8-results-arriving'); await p.waitForTimeout(3500); await still('9-results');
   execFileSync('sh', ['-c', `ffmpeg -v error -y -pattern_type glob -i '${out}/?-*.png' -vf scale=640:-1,tile=4x3 -frames:v 1 ${out}/sheet.jpg`]);
