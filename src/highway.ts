@@ -11,7 +11,7 @@ import { bursts } from './kit.ts';
 export const LEAD: Record<Action, number> = { left: 0.95, home: 0.95, right: 0.95, jump: 0.55, duck: 0.55 };
 export const APART = 0.42; // seconds between the two notes of a pair
 export const ASK: Record<Action, string> = { left: '#ffd83d', home: '#ffd83d', right: '#ffd83d', jump: '#ff5fa8', duck: '#4fd8ff' };
-const DONE = '#3dff8f', WRONG = '#ff5a4d', WIDE = 6.0, KEYS_Z = 1.45, KEYS_Y = 0.62, KEY_LONG = 2.15, TILT = 17, FOLD = 13; // FOLD: from this far away things are drawn larger than they are, to be read
+const DONE = '#3dff8f', WRONG = '#ff5a4d', WIDE = 6.0, KEYS_Z = 2.0, KEYS_Y = 0.62, KEY_LONG = 2.15, TILT = 17, FOLD = 13; // FOLD: from this far away things are drawn larger than they are, to be read
 const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'], BLACK = [1, 3, 6, 8, 10];
 const isBlack = (note: number) => BLACK.includes(note % 12);
 const rgb = (hex: string) => { const c = color(hex); return new Float32Array([c.r, c.g, c.b].map((v) => v ** 2.2)); };
@@ -152,6 +152,11 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
     }));
     return signs.get(id)!;
   };
+  // Played: the sign itself turns into the grade, so the praise sits where the eye already is.
+  const grades = new Map(['Perfect!', 'Good!', 'Ready!'].map((w) => [w, print(512, 208, (c) => {
+    c.fillStyle = DONE; c.beginPath(); c.roundRect(6, 6, 500, 196, 64); c.fill(); c.lineWidth = 12; c.strokeStyle = '#ffffff'; c.stroke();
+    c.fillStyle = '#0b3d1f'; write(c, w, 256, 106, 132, 440);
+  })]));
   for (const k of o.roam ? Array.from({ length: 9 }, (_, i) => i) : [o.key]) for (const a of ACTIONS) { const c = cueOf(o.skill, k, 0, a); signOf(a, c); for (const note of c.hand) letterOf(nameOf(note, k, 0), true); }
   const trains = [0, 1].map(() => {
     const sign = labelled(root); write3(sign, letterOf('C', true));
@@ -204,7 +209,7 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
         // The sign rides above the cubes, over the runner's head by the time it is near; played, it springs up green and is gone.
         const far = Math.max(1, (9 - zz) / (FOLD * 0.8)), near = smooth((zz + 16) / 12), gone = clamp((t.hit - 0.25) / 0.2), size = (isNow ? 1 : 0.72) * far * (1 + beat * 0.07 + (t.hit >= 0 ? Math.sin(clamp(t.hit / 0.25) * Math.PI) * 0.35 : 0)) * (1 - gone);
         show(t.sign, size > 0.01 && due > -2.5); t.sign.setLocalScale(2.45 * size, 1 * size, 1); t.sign.setLocalPosition(mx, top + 0.62 * size * (1 - near) + near * Math.max(0.62, 3.25 - top), zz + (zz > -1 ? -1 - zz : 0) + 0.4);
-        const m = looks(t.sign).material as ShaderMaterial; m.setParameter('uMix', t.hit >= 0 ? 0.6 : 0); m.setParameter('uAlpha', isNow ? 1 : 0.8);
+        const m = looks(t.sign).material as ShaderMaterial; m.setParameter('uMix', 0); m.setParameter('uAlpha', isNow ? 1 : 0.8);
       }
       // The lane to be in is washed in the cue's colour, then green.
       const lane = first && LANE_OF[first.row.action]; state.lit += ((first && lane !== undefined && ready ? 1 : 0) - state.lit) * Math.min(1, dt * 9);
@@ -223,7 +228,8 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
     // A cleared obstacle bursts as it reaches the runner, so it never comes through the piano.
     pop(x: number) { sparks.burst(o.x + x, 1.4, 0.6, DONE, 16, 6); },
     // A cue was played right: keys flash and sparks fly from them, and a ring spreads from under the runner.
-    hit(row: Row, x: number) {
+    hit(row: Row, x: number, grade = 'Good!') {
+      const t = trains.find((q) => q.row === row); if (t) write3(t.sign, grades.get(grade) ?? grades.get('Good!')!);
       const cue = cueOf(o.skill, row.key, row.size, row.action);
       for (const note of cue.hand) { const k = keyFor(note); if (k) { k.flash = 1; sparks.burst(o.x + k.x, KEYS_Y + 0.5, KEYS_Z, DONE, 7, 5); } }
       const r = rings.sort((a, b) => b.t - a.t)[0]; r.t = 0; r.e.setLocalPosition(x, 0.09, 0);

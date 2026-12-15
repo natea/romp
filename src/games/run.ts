@@ -82,9 +82,9 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
     else row.done = height < 0 && left < 1.0 ? true : was && left < 0.15;
     if (row.done && !was) {
       const off = left - LEAD[now.action], word = Math.abs(off) < 0.22 ? 'Perfect!' : lane !== undefined && off > 0 ? 'Ready!' : 'Good!';
-      road!.hit(now, runners[1].x); hud.pop(trackX(1) + runners[1].x, 3.3, word, word === 'Perfect!' ? '#7dff7a' : '#ffffff');
+      road!.hit(now, runners[1].x, word);
       sfx('confirmation', { vol: 0.35 });
-    } else if (played && played !== now.action && t > 0) hud.pop(trackX(1) + runners[1].x, 3.0, 'Oops', '#ff8a80');
+    } else if (played && played !== now.action && t > 0) hud.pop(trackX(1) + runners[1].x + 1.1, 1.5, 'Oops', '#ff8a80');
     const coming = things[1].filter((x) => x.row && !x.taken.length).sort((a, b) => b.z - a.z).map((x) => ({ row: x.row!, z: x.z }));
     road!.update(dt0, coming, midi.held, speed, g.dist, { x: runners[1].x, y: Math.max(0, ghost.lift) * 2.4 }, t > -2.4 && midi.name !== '');
     cueNow = { action: now.action, due: left - LEAD[now.action], notes: cue(now.action).hand, apart: skill === 1 ? APART : 0, done: !!row.done };
@@ -189,7 +189,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
     world.drive(move, g.dist, dt);
     const rush = Math.min(1, Math.max(0, t / ROUND) * 0.9 + (hard - 1) * 0.15); // how far into its top speed this run is
     crew.after(dt, { move, speed, dist: g.dist, rush });
-    if (duel) { const cam = scene.camera; cam.setPosition(DUEL_CAM.x, DUEL_CAM.y + Math.sin(g.dist * 0.9) * 0.03, DUEL_CAM.z); cam.lookAt(DUEL_CAM.x, DUEL_CAM.look, -12); cam.camera!.fov = 55; }
+    if (duel) { const cam = scene.camera; cam.setPosition(DUEL_CAM.x, DUEL_CAM.y + Math.sin(g.dist * 0.9) * 0.03, DUEL_CAM.z); cam.lookAt(DUEL_CAM.x, DUEL_CAM.look, -12); cam.camera!.fov = 55; cam.camera!.nearClip = 5; } // nothing within 5 m of the lens (the keys are 6 m away): flags and crates passing over or beside it are never seen up close
     if (duel) { hud('s0', players[0].present ? `🏃 ${duel.names[0]} ${d.scores[0]}` : 'Step into view'); hud('s1', `🎹 ${duel.names[1]} ${d.scores[1]}`); }
     else scoreHud(hud, n, g.scores);
   };
