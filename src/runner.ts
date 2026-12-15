@@ -3,7 +3,7 @@
 // A runner IS the player's body: where it is and how high it is comes straight from `pl` every frame, never eased away.
 import type { AnimTrack, Asset, ContainerResource, MeshInstance } from 'playcanvas';
 import { isAir, isLow, players, type Player } from './pose.ts';
-import { boundsOf, flat, glowAs, glowLook, instanced, instantiate, node, shade, shapes, show, type Scene, type View } from './engine.ts';
+import { boundsOf, fade, flat, glowAs, glowLook, instanced, instantiate, node, shade, shapes, show, type Scene, type View } from './engine.ts';
 import { PLAYER_COLORS, bursts as makeBursts, hitSound, hitStop, sfx, type Hud } from './kit.ts';
 
 export type Body = Pick<Player, 'present' | 'lift' | 'liftV' | 'steer'>;
@@ -44,11 +44,13 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     // Their own colour, on the road under their feet: a glowing ring that rides with them (and shrinks with the shadow when they jump).
     const ring = node(scene.root, ringMesh, flat(PLAYER_COLORS[p], { opacity: 0.9 }), [0, 0.06, 0]);
     ring.setLocalEulerAngles(-90, 0, 0);
+    // A shockwave of their colour across the road when they beat something.
+    const wave = node(scene.root, ringMesh, flat(PLAYER_COLORS[p], { opacity: 0.8 }), [0, 0.08, 0]); wave.setLocalEulerAngles(-90, 0, 0); wave.enabled = false;
     // Dizzy stars, for a moment after a crash.
     const stars = [0, 1, 2].map(() => { const e = node(holder, starMesh, starLook); e.enabled = false; return e; });
     const glow = node(holder, starMesh, flashLook, [0, 1.0, -0.3]); glow.enabled = false;
     const bubble = node(holder, bubbleMesh, bubbleLook, [0, 1.1, 0]), shadow = node(scene.root, dark.mesh, dark.look, [0, 0.04, 0]);
-    return { holder, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, bob: 0, pulse: 0, slide: 0, airTime: 0, stride: 0, flash: 0 };
+    return { holder, wave, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, bob: 0, pulse: 0, slide: 0, boom: 0, airTime: 0, stride: 0, flash: 0 };
   });
   const look = { x: 0, y: 0 }, at = (p: number) => trackX(p) + runners[p].x;
   let step = 0, shake = 0, kick = 0;
@@ -98,7 +100,8 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       show(R.bubble, shield);
       for (const [i, s] of R.stars.entries()) { if (show(s, R.knock > 0.05)) { const a = R.spin + (i * Math.PI * 2) / 3; s.setLocalPosition(Math.cos(a) * 0.6, TALL + 0.25 + Math.sin(a * 2) * 0.08, Math.sin(a) * 0.6); s.setLocalScale(R.knock * 0.32, R.knock * 0.32, 1); } }
       if (show(R.shadow, pl.present)) { const k = 1.5 / (1 + up * 0.5); R.shadow.setLocalPosition(at(p), 0.04, 0.1); R.shadow.setLocalScale(k, 1, k * 0.8); } // the shadow stays on the road and shrinks as you leave it
-      R.pulse = Math.max(0, R.pulse - dt * 3);
+      R.pulse = Math.max(0, R.pulse - dt * 3); R.boom = Math.max(0, R.boom - dt * 2.4);
+      if (show(R.wave, R.boom > 0.02)) { const k = 1 + (1 - R.boom) * 4.5; R.wave.setLocalPosition(at(p), 0.08, 0.1); R.wave.setLocalScale(k, k * 0.85, k); fade(R.wave, R.boom * 0.8); }
       if (show(R.ring, pl.present)) { const k = (1 + R.pulse * R.pulse * 1.2) / (1 + up * 0.35); R.ring.setLocalPosition(at(p), 0.06, 0.05); R.ring.setLocalScale(k, k * 0.85, k); }
       // The runner is your body, continuously: it sinks as you start to bend and stretches as you rise, before any
       // jump or duck has "triggered" — so the screen answers the first centimetre of every move.
@@ -131,7 +134,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       const word = combo >= 10 ? 'Unstoppable!' : combo >= 6 ? 'Awesome!' : combo >= 3 ? 'Great!' : 'Nice!';
       hud.pop(at(p), TALL + 0.9, combo >= 3 ? `${word} ×${combo}` : word, '#fde047');
       bursts.burst(at(p), 1.2, 0, PLAYER_COLORS[p], 18 + Math.min(24, combo * 2), 7); bursts.burst(at(p), 0.2, 0.2, '#ffffff', 10, 5);
-      runners[p].flash = 1; runners[p].pulse = 1; kick = Math.min(1, 0.6 + combo * 0.05);
+      runners[p].flash = 1; runners[p].pulse = 1; runners[p].boom = 1; kick = Math.min(1, 0.6 + combo * 0.05);
       // Every fifth in a row is a moment: a banner across the stage, a gold flash, a fanfare, a fountain of gold.
       if (combo % 5 === 0) { hud.banner(`${combo} in a row!`, 1300); hud.flash('#fde047'); sfx('powerUp', { vol: 0.7 }); for (let k = 0; k < 3; k++) bursts.burst(at(p) + (k - 1) * 0.6, 1.6, 0, '#fde047', 16, 9); }
     },
@@ -151,10 +154,10 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       const lead = players[0], sway = n === 1 ? runners[0].x / lane * 0.9 : 0, rise = n === 1 ? Math.min(1.2, runners[0].was * 0.35) : 0, cam = scene.camera;
       look.x += (sway - look.x) * Math.min(1, dt * 5); look.y += ((isLow(lead) && n === 1 ? -0.5 : rise) - look.y) * Math.min(1, dt * 6);
       shake = Math.max(0, shake - dt * 3); const jolt = shake * shake * 0.35;
-      const punch = kick * kick; // a clear punches the camera in toward the runner and lets it ease back
-      cam.setPosition(look.x * 0.8 + (Math.random() - 0.5) * jolt, 4.4 - punch * 0.35 + look.y + Math.sin(dist * 0.9) * 0.035 + (Math.random() - 0.5) * jolt, 8.5 - punch * 1.1); cam.lookAt(look.x * 1.6, 1.6 + look.y * 0.5, -12); cam.rotateLocal(0, 0, -look.x * 4);
+      const punch = kick * kick; // a clear widens the view in a burst of speed and lets it ease back; the runner stays where you are looking
+      cam.setPosition(look.x * 0.5 + (Math.random() - 0.5) * jolt, 4.4 + punch * 0.15 + look.y + Math.sin(dist * 0.9) * 0.035 + (Math.random() - 0.5) * jolt, 8.5); cam.lookAt(look.x * 1.2, 1.6 + look.y * 0.5, -12); cam.rotateLocal(0, 0, -look.x * 4);
       kick = Math.max(0, kick - dt * 2.2);
-      cam.camera!.fov = 55 + Math.min(9, rush * 9) + punch * 7;
+      cam.camera!.fov = 55 + Math.min(9, rush * 9) + punch * 6;
       bursts.update(dt);
     },
   };
