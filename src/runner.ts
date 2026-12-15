@@ -26,13 +26,13 @@ type Move = (typeof MOVES)[number];
 // they are the brightest thing on a grey road: [body, head] for each kid.
 type Cell = [number, number, number, string, string];
 const WEAR: [Cell[], Cell[]][] = [
-  [[[1, 4, 4, '#38d6ff', '#0a7bff'], [3, 12, 4, '#ffe14a', '#ff9d0a'], [15, 8, 4, '#ffffff', '#ffd9ec']], [[3, 12, 4, '#ff6fb5', '#e0187a'], [15, 8, 4, '#ffe14a', '#ffb703']]],
-  [[[9, 8, 4, '#5dff9b', '#00b86b'], [1, 4, 4, '#ffe14a', '#ff9d0a']], [[5, 12, 4, '#ffe14a', '#ffb703']]],
+  [[[1, 4, 4, '#38d6ff', '#0a7bff'], [3, 12, 4, '#ffe14a', '#ff9d0a'], [15, 8, 4, '#ffffff', '#ffd9ec'], [1, 10, 1, '#ff4b2b', '#ff2d55'], [5, 8, 4, '#ffffff', '#ffffff']], [[3, 12, 4, '#ff6fb5', '#e0187a'], [15, 8, 4, '#ffe14a', '#ffb703']]],
+  [[[9, 8, 4, '#5dff9b', '#00b86b'], [1, 4, 4, '#ffe14a', '#ff9d0a'], [1, 12, 4, '#ff4b2b', '#ff2d55']], [[5, 12, 4, '#ffe14a', '#ffb703']]],
 ];
 const SCARF = ['#ffd21f', '#ff7a1a'];
 const LINES = ['#1d1650', '#0b3b34'];
 // The models are toddlers: half of them is head. Stretched into kids who can sprint: longer legs and back, longer arms, a smaller head.
-const LEG = 1.75, BACK = 1.2, ARM = 1.2, HEAD = 0.66, HIP = 0.18;
+const LEG = 2.1, BACK = 1.15, ARM = 1.05, SLIM = 0.82, HEAD = 0.64, HIP = 0.18;
 const TALL = 2.0, LINE = 1.05;
 // Alone, the kid turns a touch toward the camera (which stands off to the right), so a face and an arm show past the hair.
 const FACE = [10, 0];
@@ -103,8 +103,8 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
     for (let i = 0; i < 5; i++) { const e = node(scarf[i - 1] ?? body, undefined, undefined, i ? [0, 0, 0.21] : [0.12, TALL * 0.76, 0.1]); node(e, clothMesh, cloth, [0, 0, 0.11]); scarf.push(e); }
     for (const e of [model, shell]) {
       e.translateLocal(0, HIP * (LEG - 1) * k, 0);
-      for (const s of ['left', 'right']) { e.findByName(`leg-${s}`)!.setLocalScale(1, LEG, 1); e.findByName(`arm-${s}`)!.setLocalScale(ARM, 1, 1); }
-      e.findByName('torso')!.setLocalScale(1, BACK, 1); e.findByName('head')!.setLocalScale(HEAD, HEAD / BACK, HEAD);
+      for (const s of ['left', 'right']) { e.findByName(`leg-${s}`)!.setLocalScale(1, LEG, 1); e.findByName(`arm-${s}`)!.setLocalScale(ARM, 0.72, 0.72); }
+      e.findByName('torso')!.setLocalScale(SLIM, BACK, 1); e.findByName('head')!.setLocalScale(HEAD / SLIM, HEAD / BACK, HEAD);
     }
     const limbs = [model, shell].map((e) => ['left', 'right'].map((s) => [e.findByName(`leg-${s}`)!, e.findByName(`arm-${s}`)!]));
     return { limbs, scarf, holder, echo, wave, turn, body, glow, anim, meshes, bubble, shadow, ring, stars, now: 'sprint' as Move, x: 0, was: 0, squash: 0, stretch: 0, knock: 0, spin: 0, flip: 0, flipping: false, bob: 0, pulse: 0, slide: 0, boom: 0, airTime: 0, stride: 0, flash: 0, twirl: 0 }; // twirl: 1 → 0, one full turn on the spot
