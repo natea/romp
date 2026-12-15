@@ -53,7 +53,16 @@ function Stage({ n, stage, mode, team, best, duel, onEnd, load }: GameProps & { 
       els.current.chordName!.textContent = symbol; els.current.chordNote!.textContent = note;
       if (state !== 'miss') card.animate([{ scale: 1.35 }, { scale: 1 }], { duration: 320, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' });
     };
-    return Object.assign(set, { chord, flash, shake, banner, pop, p: (kind: 's' | 'h', p: number, text: string) => set(kind + p, text) });
+    // The duel's tug of war: the leader's colour pushes the knot toward the other side; the gap is written under it.
+    let was = 0;
+    const race = (a: number, b: number) => {
+      const bar = els.current.race, gap = els.current.raceGap; if (!bar || !gap) return;
+      const d = a - b; if (d === was) return;
+      bar.style.setProperty('--split', `${50 + Math.max(-1, Math.min(1, d / 40)) * 46}%`);
+      gap.textContent = d ? `${d > 0 ? '🏃' : '🎹'} +${Math.abs(d)}` : 'Level'; gap.dataset.lead = d > 0 ? 'a' : d < 0 ? 'b' : '';
+      els.current.raceKnot?.animate([{ scale: 1.6 }, { scale: 1 }], { duration: 380, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' }); was = d;
+    };
+    return Object.assign(set, { chord, flash, shake, banner, pop, race, p: (kind: 's' | 'h', p: number, text: string) => set(kind + p, text) });
   }, []);
   const piano = usePianoName() !== '', shell = useContext(Shell), finish = useRef(onEnd);
   finish.current = onEnd;
@@ -80,6 +89,7 @@ function Stage({ n, stage, mode, team, best, duel, onEnd, load }: GameProps & { 
       <div className={n === 1 ? 'hud chord' : 'hud chord duo'} data-state="off" ref={(e) => void (els.current.chord = e)}>
         <small>Play</small><b ref={(e) => void (els.current.chordName = e)} /><span ref={(e) => void (els.current.chordNote = e)} /><i ref={(e) => void (els.current.chordBar = e)} />
       </div>
+      {duel && <div className="race" ref={(e) => void (els.current.race = e)}><b ref={(e) => void (els.current.raceKnot = e)} /><span ref={(e) => void (els.current.raceGap = e)}>Level</span></div>}
       {el('flash', 'flash')}{el('clock', 'clock')}{el('big', 'big')}{el('banner', 'banner')}
       <div className="pops" ref={(e) => void (els.current.pops = e)}>{Array.from({ length: 14 }, (_, k) => <span key={k} />)}</div>
       {/* A team has one score, in the middle; each player keeps their own hint. */}

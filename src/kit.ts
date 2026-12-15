@@ -26,6 +26,7 @@ export type Hud = ((key: HudKey, text: string) => void) & {
   banner: (text: string, ms?: number) => void; // a line across the middle of the stage: a twist, a power-up, "New best!"
   chord: (state: ChordState, symbol: string, note: string, left: number) => void; // the chord to play; `left` (0..1) is the time remaining
   pop: (x: number, y: number, text: string, color?: string, z?: number) => void; // a word that rises from a point in the scene and fades
+  race?: (a: number, b: number) => void; // the duel's tug of war under the clock: player 1's points against player 2's
 };
 
 // A game is a module: `build` makes the scene and returns the function to run every frame (dt in seconds, already

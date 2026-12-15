@@ -208,7 +208,7 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
         });
         // The sign rides above the cubes, over the runner's head by the time it is near; played, it springs up green and is gone.
         const far = Math.max(1, (9 - zz) / (FOLD * 0.8)), near = smooth((zz + 16) / 12), gone = clamp((t.hit - 0.25) / 0.2), size = (isNow ? 1 : 0.72) * far * (1 + beat * 0.07 + (t.hit >= 0 ? Math.sin(clamp(t.hit / 0.25) * Math.PI) * 0.35 : 0)) * (1 - gone);
-        show(t.sign, size > 0.01 && due > -2.5); t.sign.setLocalScale(2.45 * size, 1 * size, 1); t.sign.setLocalPosition(mx, top + 0.62 * size * (1 - near) + near * Math.max(0.62, 3.25 - top), zz + (zz > -1 ? -1 - zz : 0) + 0.4);
+        show(t.sign, size > 0.01 && due > -2.5); t.sign.setLocalScale(2.45 * size, 1 * size, 1); t.sign.setLocalPosition(Math.max(-1.1, Math.min(1.1, mx)), top + 0.62 * size * (1 - near) + near * Math.max(0.62, 3.25 - top), zz + (zz > -1 ? -1 - zz : 0) + 0.4);
         const m = looks(t.sign).material as ShaderMaterial; m.setParameter('uMix', 0); m.setParameter('uAlpha', isNow ? 1 : 0.8);
       }
       // The lane to be in is washed in the cue's colour, then green.
