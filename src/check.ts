@@ -122,8 +122,9 @@ assert.ok(daily[0].have === Math.min(daily[0].goal, 120));
 {
   const at = (lift: number, liftV: number) => ({ lift, liftV }) as Parameters<typeof isLow>[0];
   assert.ok(isLow(at(-0.3, -2.5)) && !isLow(at(-0.3, -0.3)) && !isLow(at(-0.1, -2.5)) && isLow(at(-0.7, 0)));
-  assert.ok(isAir(at(0.15, 2.5)) && !isAir(at(0.15, 0.4)) && !isAir(at(0.05, 3)) && isAir(at(0.4, -1)));
+  assert.ok(isAir(at(0.15, 3)) && !isAir(at(0.15, 0.4)) && !isAir(at(0.05, 3)) && isAir(at(0.4, -1)));
   assert.ok(!isAir(at(-0.4, 3))); // driving up out of a squat is not a jump
+  assert.ok(!isLow(at(-0.27, -1.5)) && !isAir(at(0.15, 2))); // a quick quarter-width dip or rise (a lean, a wider stance) is neither
 }
 
 // Standing height: a player who squats half the time (shoulders at y 0.5 standing, 0.6 squatting), with a jump now and
