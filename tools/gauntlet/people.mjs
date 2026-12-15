@@ -68,7 +68,8 @@ function rig() {
   requestAnimationFrame(function frame(now) {
     requestAnimationFrame(frame);
     const run = window.__run;
-    P.samples.push([now, last ? now - last : 0, run ? run.runners.map((R) => [R.now, +R.x.toFixed(2)]) : null]);
+    const move = (m) => (/^(jump|fall)$/i.test(m) ? 'Jump' : /^(crouch|sitting)$/i.test(m) ? 'Sitting' : 'Running'); // the runner's own names for its moves change; these are what is scored
+    P.samples.push([now, last ? now - last : 0, run ? run.runners.map((R) => [move(R.now), +R.x.toFixed(2)]) : null]);
     last = now;
   });
 }
