@@ -129,9 +129,9 @@ function drawSheet() {
   return { colours, lights };
 }
 let sheet: ReturnType<typeof drawSheet> | undefined;
-const lampsAt = app.graphicsDevice.scope.resolve('uLamps');
-export const lamps = (k: number) => lampsAt.setValue(k); // how brightly everything that shines does: low by day, full at night
-lamps(0.3);
+const windowsAt = app.graphicsDevice.scope.resolve('uWindows');
+export const windows = (k: number) => windowsAt.setValue(k); // how brightly everything that shines does: low by day, full at night
+windows(0.3);
 // One material for everything painted. A corner's alpha says how much of the sheet's light that bit gives off.
 export function painted() {
   sheet ??= keep(drawSheet);
@@ -142,8 +142,8 @@ export function painted() {
   const chunks = m.getShaderChunks(SHADERLANGUAGE_GLSL);
   chunks.set('diffusePS', `uniform vec3 material_diffuse;
     void getAlbedo() { vec4 s = texture2DBias({STD_DIFFUSE_TEXTURE_NAME}, {STD_DIFFUSE_TEXTURE_UV}, textureBias); dAlbedo = {STD_DIFFUSE_TEXTURE_DECODE}(s.rgb) * mix(vec3(1.0), saturate(vVertexColor.rgb), s.a); }`);
-  chunks.set('emissivePS', `uniform vec3 material_emissive; uniform float material_emissiveIntensity; uniform float uLamps;
-    void getEmission() { dEmission = material_emissive * {STD_EMISSIVE_TEXTURE_DECODE}(texture2DBias({STD_EMISSIVE_TEXTURE_NAME}, {STD_EMISSIVE_TEXTURE_UV}, textureBias).rgb) * vVertexColor.a * uLamps; }`);
+  chunks.set('emissivePS', `uniform vec3 material_emissive; uniform float material_emissiveIntensity; uniform float uWindows;
+    void getEmission() { dEmission = material_emissive * {STD_EMISSIVE_TEXTURE_DECODE}(texture2DBias({STD_EMISSIVE_TEXTURE_NAME}, {STD_EMISSIVE_TEXTURE_UV}, textureBias).rgb) * vVertexColor.a * uWindows; }`);
   m.update();
   return own(m);
 }

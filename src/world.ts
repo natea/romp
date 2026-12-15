@@ -9,7 +9,7 @@
 import { StandardMaterial, type Entity } from 'playcanvas';
 import { bend, color, solid, fitted, glowLook, ground, instanced, lit, node, own, shade, shapes, sky, type Scene, type View } from './engine.ts';
 import { CLEAR, SLIM, audit, lensOf, overheadAt, roomAt } from './clear.ts';
-import { GROUND, Paint, STUFF, cellOf, hex, lamps, mix, painted, pick, rnd, signs, type Cell, type RGB } from './paint.ts';
+import { GROUND, Paint, STUFF, cellOf, hex, mix, painted, pick, rnd, signs, windows, type Cell, type RGB } from './paint.ts';
 import { probe } from './pose.ts';
 
 export const FAR = -70, LANE = 1.7; // where things come into being, and how wide a lane is
@@ -188,7 +188,7 @@ export async function makeWorld({ scene, root, n, stage, trackX, view, horizon =
     const L = sun.light; L.color = color(night ? '#c7d2fe' : '#ffdca8'); L.intensity = night ? 0.7 : 1.45; sun.setPosition(0, 0, 0); sun.setEulerAngles(-50, -40, 0); sun.rotateLocal(90, 0, 0);
     L.castShadows = true; L.shadowResolution = 2048; L.shadowDistance = 42; L.shadowBias = 0.25; L.normalOffsetBias = 0.06; L.shadowIntensity = 0.75;
   }
-  lamps(night ? 1 : 0.5);
+  windows(night ? 2.4 : 0.5);
   const heaven = sky(scene, night, horizon, view), earth = ground(scene, { tracks, lane: LANE, city: night, fog: haze, fogFrom: 45, fogTo: 105, size: [220, -FAR + 70], z: FAR / 2 - 8 });
 
   // Models: every instance is a clone of one fitted original.
