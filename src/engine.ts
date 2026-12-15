@@ -8,7 +8,7 @@ import {
   SphereGeometry, BoxGeometry, CylinderGeometry, ConeGeometry, CapsuleGeometry, TorusGeometry, BoundingBox, Mat4, Vec3, Quat,
   FILLMODE_NONE, RESOLUTION_AUTO, PROJECTION_ORTHOGRAPHIC, PROJECTION_PERSPECTIVE, GAMMA_SRGB, TONEMAP_LINEAR, FOG_LINEAR, FOG_NONE,
   BLEND_NORMAL, CULLFACE_NONE, CULLFACE_FRONT, SEMANTIC_POSITION, SEMANTIC_ATTR12, SEMANTIC_ATTR13, TYPE_FLOAT32, BUFFER_DYNAMIC, SHADERLANGUAGE_GLSL, CHUNKAPI_2_8,
-  Texture, PIXELFORMAT_RGBA8, FILTER_LINEAR, ADDRESS_CLAMP_TO_EDGE, BLEND_ADDITIVEALPHA, SEMANTIC_TEXCOORD0,
+  Texture, ShaderChunks, PIXELFORMAT_RGBA8, FILTER_LINEAR, ADDRESS_CLAMP_TO_EDGE, BLEND_ADDITIVEALPHA, SEMANTIC_TEXCOORD0,
   type Asset, type Geometry, type Material, type ContainerResource, type GraphNode,
 } from 'playcanvas';
 import { cutout, feed, players, sim, tuning } from './pose.ts';
@@ -35,6 +35,20 @@ export const app = new AppBase(canvas);
   app.start();
   Object.assign(window, { __pc: app }); // DevTools handle, like __romp
 }
+
+// ---- the bend: the world curves away ahead of you ---------------------------------------------------------------------
+// Every vertex is pushed sideways and up or down by the square of how far ahead of the runner it is, so the road ahead
+// sweeps left and right and rolls over crests, things come over the horizon instead of popping in, and it costs nothing:
+// a line in the vertex shader. Patched into the engine's own transform so every lit model bends; our shaders use BENT.
+export const BENT = `uniform vec2 uBend; vec3 bent(vec3 w) { float d = max(0.0, -w.z - 1.0); return w + vec3(uBend, 0.0) * d * d; }`;
+{
+  const chunks = ShaderChunks.get(device, SHADERLANGUAGE_GLSL), was = chunks.get('transformVS')!, at = 'vec4 posW = modelMatrix * vec4(localPos, 1.0);';
+  if (!was.includes(at)) throw Error('the engine changed: transformVS has no world position to bend');
+  chunks.set('transformVS', BENT + '\n' + was.replace(at, `${at} posW.xyz = bent(posW.xyz);`));
+}
+const bendAt = device.scope.resolve('uBend'), bendNow = new Float32Array(2);
+export const bend = (x: number, y: number) => { bendNow[0] = x; bendNow[1] = y; bendAt.setValue(bendNow); };
+bend(0, 0);
 
 // Quality steps down by itself, once, for the rest of the session: if the frame rate sags, drop to 1x resolution and
 // lose the bloom. Responsiveness beats gloss — and a device that could not hold it in one game will not in the next.
@@ -108,6 +122,12 @@ export const shapes = {
   // Flat shapes face the camera (+z), unlike the engine's own plane which lies on the floor.
   quad: (w: number, h: number) => meshOf([-w / 2, -h / 2, 0, w / 2, -h / 2, 0, w / 2, h / 2, 0, -w / 2, h / 2, 0], [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], [0, 1, 2, 0, 2, 3]),
   floor: (w: number, d: number) => meshOf([-w / 2, 0, d / 2, w / 2, 0, d / 2, w / 2, 0, -d / 2, -w / 2, 0, -d / 2], [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], [0, 1, 2, 0, 2, 3]),
+  // A floor cut into `rows` strips front to back: a surface the bend can curve.
+  strip: (w: number, d: number, rows: number) => {
+    const p: number[] = [], nrm: number[] = [], idx: number[] = [];
+    for (let k = 0; k <= rows; k++) { const z = d / 2 - (k / rows) * d; p.push(-w / 2, 0, z, w / 2, 0, z); nrm.push(0, 1, 0, 0, 1, 0); if (k) idx.push(2 * k - 2, 2 * k - 1, 2 * k + 1, 2 * k - 2, 2 * k + 1, 2 * k); }
+    return meshOf(p, nrm, idx);
+  },
   circle: (r: number, segments: number) => {
     const p = [0, 0, 0], nrm = [0, 0, 1], idx: number[] = [];
     for (let k = 0; k <= segments; k++) { const a = (k / segments) * Math.PI * 2; p.push(Math.cos(a) * r, Math.sin(a) * r, 0); nrm.push(0, 0, 1); if (k) idx.push(0, k, k + 1); }
@@ -251,8 +271,8 @@ const dots = () => {
     uniqueName: 'romp-dots',
     attributes: { vertex_position: SEMANTIC_POSITION, aPlace: SEMANTIC_ATTR12, aColor: SEMANTIC_ATTR13 },
     vertexGLSL: `attribute vec3 vertex_position; attribute vec4 aPlace; attribute vec4 aColor;
-      uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec4 vColor;
-      void main(void) { vColor = aColor; gl_Position = matrix_viewProjection * matrix_model * vec4(vertex_position * aPlace.w + aPlace.xyz, 1.0); }`,
+      uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec4 vColor; ${BENT}
+      void main(void) { vColor = aColor; gl_Position = matrix_viewProjection * vec4(bent((matrix_model * vec4(vertex_position * aPlace.w + aPlace.xyz, 1.0)).xyz), 1.0); }`,
     fragmentGLSL: `#include "gammaPS"
       varying vec4 vColor;
       void main(void) { gl_FragColor = vec4(gammaCorrectOutput(vColor.rgb), vColor.a); }`,
@@ -401,8 +421,8 @@ export function glowLook(hex: string, strength = 1) {
   const m = new ShaderMaterial({
     uniqueName: 'romp-glow',
     attributes: { vertex_position: SEMANTIC_POSITION },
-    vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec2 vAt;
-      void main(void) { vAt = vertex_position.xy; gl_Position = matrix_viewProjection * matrix_model * vec4(vertex_position, 1.0); }`,
+    vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec2 vAt; ${BENT}
+      void main(void) { vAt = vertex_position.xy; gl_Position = matrix_viewProjection * vec4(bent((matrix_model * vec4(vertex_position, 1.0)).xyz), 1.0); }`,
     fragmentGLSL: `#include "gammaPS"
       varying vec2 vAt; uniform vec3 uGlow; uniform float uPower;
       void main(void) { float d = length(vAt), core = smoothstep(0.3, 0.12, d), halo = pow(max(0.0, 1.0 - d), 2.0); gl_FragColor = vec4(gammaCorrectOutput(uGlow * halo + vec3(core)), (halo * 0.85 + core) * uPower); }`,
@@ -567,7 +587,8 @@ export function ground(scene: Scene, o: { tracks: number[]; lane: number; city: 
     uniqueName: `romp-ground-${o.city ? 'city' : 'park'}`,
     attributes: { vertex_position: SEMANTIC_POSITION },
     vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_view; uniform mat4 matrix_viewProjection; varying vec3 vW; varying float vDepth;
-      void main(void) { vec4 w = matrix_model * vec4(vertex_position, 1.0); vW = w.xyz; vDepth = -(matrix_view * w).z; gl_Position = matrix_viewProjection * w; }`,
+      ${BENT}
+      void main(void) { vec4 w = matrix_model * vec4(vertex_position, 1.0); vW = w.xyz; w.xyz = bent(w.xyz); vDepth = -(matrix_view * w).z; gl_Position = matrix_viewProjection * w; }`,
     fragmentGLSL: `#include "gammaPS"
       varying vec3 vW; varying float vDepth; uniform float uDrive; uniform vec3 uFog; uniform vec2 uFogRange; uniform vec2 uTracks; uniform float uLane;
       float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
@@ -578,7 +599,7 @@ export function ground(scene: Scene, o: { tracks: number[]; lane: number; city: 
                  : `float band = step(0.5, fract(z / 9.0)); vec3 c = mix(vec3(0.20, 0.42, 0.10), vec3(0.26, 0.50, 0.13), band) * (0.86 + 0.28 * noise(vec2(vW.x, z) * 1.7)); c = mix(c, vec3(0.30, 0.56, 0.16), smoothstep(0.62, 0.9, noise(vec2(vW.x, z) * 0.35)) * 0.5);`}
         float onRoad = smoothstep(half_ + soft, half_ - soft, dx), kerb = smoothstep(half_ + 0.34 + soft, half_ + 0.34 - soft, dx) * (1.0 - onRoad);
         vec3 kerbC = mix(vec3(0.85, 0.16, 0.16), vec3(0.95), step(0.5, fract(z / 2.4))); c = mix(c, ${o.city ? 'kerbC' : 'vec3(0.62, 0.55, 0.42)'}, kerb);
-        vec3 road = ${o.city ? 'vec3(0.13, 0.13, 0.16)' : 'vec3(0.50, 0.47, 0.44)'} * (0.88 + 0.2 * noise(vec2(vW.x * 6.0, z * 1.5))) ;
+        vec3 road = ${o.city ? 'vec3(0.13, 0.13, 0.16)' : 'vec3(0.33, 0.35, 0.52)'} * (0.9 + 0.16 * noise(vec2(vW.x * 6.0, z * 1.5))) * mix(0.72, 1.0, smoothstep(half_, half_ - 0.9, dx));
         float edge = smoothstep(0.07 + soft, 0.07 - soft, abs(dx - (half_ - 0.22))), dash = smoothstep(0.06 + soft, 0.06 - soft, abs(dx - uLane * 0.5)) * step(0.45, fract(z / 5.2));
         road = mix(road, vec3(0.96), max(edge, dash) * 0.92);
         c = mix(c, road, onRoad);
@@ -588,7 +609,7 @@ export function ground(scene: Scene, o: { tracks: number[]; lane: number; city: 
   }));
   m.setParameter('uDrive', 0); m.setParameter('uFog', linear(o.fog)); m.setParameter('uFogRange', [o.fogFrom, o.fogTo]); m.setParameter('uTracks', o.tracks.length ? [o.tracks[0], o.tracks[o.tracks.length - 1]] : [9999, 9999]); m.setParameter('uLane', o.lane);
   m.update();
-  node(scene.root, shapes.floor(o.size[0], o.size[1]), m, [0, o.y ?? 0, o.z]);
+  node(scene.root, shapes.strip(o.size[0], o.size[1], 96), m, [0, o.y ?? 0, o.z]); // cut across in strips, so it can bend
   return { drive: (v: number) => m.setParameter('uDrive', v) };
 }
 
@@ -616,8 +637,8 @@ export function shade() {
   const m = new ShaderMaterial({
     uniqueName: 'romp-shade',
     attributes: { vertex_position: SEMANTIC_POSITION },
-    vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec2 vAt;
-      void main(void) { vAt = vertex_position.xz; gl_Position = matrix_viewProjection * matrix_model * vec4(vertex_position, 1.0); }`,
+    vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec2 vAt; ${BENT}
+      void main(void) { vAt = vertex_position.xz; gl_Position = matrix_viewProjection * vec4(bent((matrix_model * vec4(vertex_position, 1.0)).xyz), 1.0); }`,
     fragmentGLSL: `varying vec2 vAt; uniform float uShade; void main(void) { gl_FragColor = vec4(0.0, 0.0, 0.0, smoothstep(0.5, 0.1, length(vAt)) * uShade); }`,
   });
   m.blendType = BLEND_NORMAL; m.depthWrite = false; m.setParameter('uShade', 0.42); m.update();
@@ -695,6 +716,7 @@ export function begin(view?: View): Scene {
   root.addChild(sun);
   app.scene.ambientLight = new Color(0.45, 0.45, 0.45);
   app.scene.fog.type = FOG_NONE;
+  bend(0, 0);
   app.root.addChild(root);
   const cleanups: (() => void)[] = [];
   live = { root, t: 0, warm: 0, hidden: [], cleanups };
@@ -736,6 +758,7 @@ export function end() {
   owned = [];
   live = null;
   app.scene.fog.type = FOG_NONE;
+  bend(0, 0);
   app.autoRender = false;
   canvas.style.visibility = '';
 }

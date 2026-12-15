@@ -1,31 +1,135 @@
 // The places you run through, and the things in the road: sky, light, ground, scenery, obstacles, coins and power-ups.
 // run.ts asks for a world once, calls `build[kind]` for whatever it puts on the track, and `world.drive` every frame.
-import type { Entity } from 'playcanvas';
-import { fitted, glowLook, ground, lit, node, shade, shapes, sky, type Scene, type View } from './engine.ts';
+//
+// The route is a chain of short pieces laid end to end down both sides of the road — a row of houses, a stand of trees,
+// a gateway over the road — and every few seconds it moves on to another place, so what surrounds you keeps changing.
+// Pieces are built once, before "Go", and recycled from behind the camera to the far end. Houses, gates and bunting
+// are made here in code (one mesh, one draw call each, colours painted into the vertices); the trees are Kenney's.
+import { Mesh, StandardMaterial, type Entity } from 'playcanvas';
+import { app, bend, color, fitted, glowLook, ground, lit, node, own, shade, shapes, sky, type Scene, type View } from './engine.ts';
 
 export const FAR = -70, LANE = 1.7; // where things come into being, and how wide a lane is
-const A = '/assets/kit/', C = '/assets/city/';
-const FOREST = { sky: '#7dd3fc', ground: '#3f6212', road: '#a8a29e', props: [A + 'tree.glb', A + 'tree-pine.glb', A + 'rocks.glb', A + 'tree.glb', A + 'mushrooms.glb', A + 'tree-pine.glb'], size: [4.5, 5.5, 1.6, 5, 1.2, 6] };
-const CITY = { sky: '#1e1b4b', ground: '#27272a', road: '#3f3f46', props: ['a', 'c', 'e', 'skyscraper-a', 'g', 'skyscraper-b'].map((b) => `${C}building-${b}.glb`), size: [7, 8, 7, 14, 8, 16] };
-
+const A = '/assets/kit/', C = '/assets/city/', N = '/assets/nature/';
 export type Kind = 'barrels' | 'beam' | 'crates' | 'coins' | 'magnet' | 'shield' | 'double';
 
+// ---- painting meshes in code ----------------------------------------------------------------------------------------
+// Boxes, roofs and flags with their colour in the vertices, merged into one mesh. Faces are shaded a little darker toward
+// the ground (light that cannot reach the bottom of a wall), which is most of what makes a box look like a building.
+type RGB = [number, number, number];
+const hex = (h: string): RGB => { const c = color(h); return [c.r, c.g, c.b]; };
+const byte = (s: number) => Math.round(Math.max(0, Math.min(1, s)) * 255);
+const mix = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+class Paint {
+  p: number[] = []; n: number[] = []; c: number[] = []; i: number[] = [];
+  // A flat quad from four corners (counter-clockwise seen from the front), each corner its own colour.
+  quad(v: number[][], nrm: number[], cols: RGB[]) {
+    const b = this.p.length / 3;
+    v.forEach((q, k) => { this.p.push(...q); this.n.push(...nrm); const c = cols[k] ?? cols[0]; this.c.push(byte(c[0]), byte(c[1]), byte(c[2]), 255); });
+    this.i.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  tri(v: number[][], nrm: number[], col: RGB) {
+    const b = this.p.length / 3;
+    v.forEach((q) => { this.p.push(...q); this.n.push(...nrm); this.c.push(byte(col[0]), byte(col[1]), byte(col[2]), 255); });
+    this.i.push(b, b + 1, b + 2);
+  }
+  // A box standing on y0, with no bottom. `foot` is how much darker its walls are at the ground.
+  box(x: number, y0: number, z: number, w: number, h: number, d: number, col: RGB, foot = 0.35, top?: RGB) {
+    const [x0, x1, y1, z0, z1] = [x - w / 2, x + w / 2, y0 + h, z - d / 2, z + d / 2], lo = mix(col, [0, 0, 0], foot), t = top ?? col;
+    this.quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1], [lo, lo, col, col]);
+    this.quad([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], [0, 0, -1], [lo, lo, col, col]);
+    this.quad([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [1, 0, 0], [lo, lo, col, col]);
+    this.quad([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1, 0, 0], [lo, lo, col, col]);
+    this.quad([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], [0, 1, 0], [t]);
+  }
+  // A pitched roof whose ridge runs along z, overhanging the walls by `over`.
+  roof(x: number, y0: number, z: number, w: number, h: number, d: number, col: RGB, over = 0.35) {
+    const [x0, x1, z0, z1, y1] = [x - w / 2 - over, x + w / 2 + over, z - d / 2 - over, z + d / 2 + over, y0 + h], s = Math.hypot(h, w / 2 + over), ny = (w / 2 + over) / s, nx = h / s, eave = mix(col, [0, 0, 0], 0.25);
+    this.quad([[x0, y0, z0], [x0, y0, z1], [x, y1, z1], [x, y1, z0]], [-nx, ny, 0], [eave, eave, col, col]);
+    this.quad([[x1, y0, z1], [x1, y0, z0], [x, y1, z0], [x, y1, z1]], [nx, ny, 0], [eave, eave, col, col]);
+    const gable = mix(col, [1, 1, 1], 0.15);
+    this.tri([[x0 + over, y0, z1 - over], [x1 - over, y0, z1 - over], [x, y1 - over * 0.5, z1 - over]], [0, 0, 1], gable);
+    this.tri([[x1 - over, y0, z0 + over], [x0 + over, y0, z0 + over], [x, y1 - over * 0.5, z0 + over]], [0, 0, -1], gable);
+  }
+  mesh() {
+    const m = new Mesh(app.graphicsDevice);
+    m.setPositions(this.p); m.setNormals(this.n); m.setColors32(this.c); m.setIndices(this.i); m.update();
+    return own(m);
+  }
+}
+// One material for everything painted: the vertex colour is the colour, lit by the sun and the sky.
+const painted = () => { const m = new StandardMaterial(); m.useMetalness = false; m.specular = color('#000000'); m.gloss = 0; m.useSkybox = false; m.diffuse = color('#ffffff'); m.diffuseVertexColor = true; (m as unknown as { vertexColorGamma: boolean }).vertexColorGamma = true; m.update(); return own(m); };
+
+// ---- the places --------------------------------------------------------------------------------------------------------
+const WALLS = ['#f97316', '#facc15', '#38bdf8', '#f472b6', '#a3e635', '#fb7185', '#c084fc', '#fde68a', '#5eead4', '#fdba74'];
+const ROOFS = ['#dc2626', '#1d4ed8', '#7c3aed', '#0f766e', '#be123c', '#b45309'];
+const BUNTING = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ec4899', '#f97316'];
+const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
+const SEG = 12; // metres of road one piece covers
+
+// A row of houses down one side of a piece: shoulder to shoulder, fronts close to the road, each its own colour and
+// height, with windows, a door and a roof. `side` is -1 (left) or 1 (right); `from` is where the fronts stand.
+function houses(pt: Paint, side: number, from: number) {
+  let z = SEG / 2;
+  while (z > -SEG / 2 + 0.5) {
+    const w = Math.min(z + SEG / 2, 3.6 + Math.random() * 2.2), d = 5 + Math.random() * 2, floors = 1 + Math.floor(Math.random() * 3), h = floors * 2.6 + 0.4;
+    const cz = z - w / 2, x = side * (from + d / 2), wall = hex(pick(WALLS)), trim = mix(wall, [1, 1, 1], 0.55), face = x - side * (d / 2) + side * -0.02;
+    pt.box(x, 0, cz, d, h, w, wall, 0.4);
+    pt.box(x, 0, cz, d + 0.12, 0.5, w + 0.12, mix(wall, [0, 0, 0], 0.45), 0); // a plinth
+    if (Math.random() < 0.75) pt.roof(x, h, cz, d, 1.6 + Math.random() * 1.2, w, hex(pick(ROOFS)));
+    else pt.box(x, h, cz, d + 0.3, 0.35, w + 0.3, trim, 0); // a flat roof with a lip
+    // Windows on the side facing the road: glass, with a pale frame, lit warm in some.
+    const cols = Math.max(1, Math.floor(w / 1.5));
+    for (let f = 0; f < floors; f++) for (let k = 0; k < cols; k++) {
+      const wz = cz - w / 2 + (k + 0.5) * (w / cols), wy = 0.9 + f * 2.6;
+      if (f === 0 && k === Math.floor(cols / 2)) { window_(pt, face, side, 0.25, wz, 0.95, 1.9, hex('#7c2d12'), trim); continue; } // the door
+      window_(pt, face, side, wy, wz, 0.85, 1.15, Math.random() < 0.3 ? hex('#fde68a') : hex('#1e3a5f'), trim);
+    }
+    z -= w + 0.05;
+  }
+}
+// A window (or door) on a wall facing the road at x = `face`, `side` saying which way the wall faces.
+function window_(pt: Paint, face: number, side: number, y: number, z: number, w: number, h: number, glass: RGB, frame: RGB) {
+  const x = face - side * 0.04, nx = -side, q = (xx: number, z0: number, z1: number, y0: number, y1: number, c: RGB) => side > 0 ? pt.quad([[xx, y0, z0], [xx, y0, z1], [xx, y1, z1], [xx, y1, z0]], [nx, 0, 0], [c]) : pt.quad([[xx, y0, z1], [xx, y0, z0], [xx, y1, z0], [xx, y1, z1]], [nx, 0, 0], [c]);
+  q(x, z - w / 2 - 0.12, z + w / 2 + 0.12, y - 0.12, y + h + 0.12, frame);
+  q(x - side * 0.01, z - w / 2, z + w / 2, y, y + h, glass);
+  q(x - side * 0.02, z - w / 2 - 0.2, z + w / 2 + 0.2, y - 0.22, y - 0.08, frame); // a sill
+}
+// Strings of little flags across the road, sagging between the rooftops.
+function bunting(pt: Paint, x: number, y: number, z: number, sag: number) {
+  const N = 26;
+  for (let k = 0; k < N; k++) {
+    const u = k / (N - 1), fx = -x + 2 * x * u, fy = y - sag * 4 * u * (1 - u), c = hex(BUNTING[k % BUNTING.length]);
+    pt.tri([[fx - 0.22, fy, z], [fx + 0.22, fy, z], [fx, fy - 0.55, z]], [0, 0, 1], c);
+    pt.tri([[fx + 0.22, fy, z], [fx - 0.22, fy, z], [fx, fy - 0.55, z]], [0, 0, -1], c);
+  }
+}
+// A gateway over the road where one place gives way to the next: two painted posts, a beam, a banner, bunting.
+function gate(pt: Paint, x: number, tall: number, col: RGB) {
+  for (const s of [-1, 1]) { pt.box(s * x, 0, 0, 0.9, tall, 0.9, col, 0.3); pt.box(s * x, tall, 0, 1.2, 0.5, 1.2, mix(col, [1, 1, 1], 0.4), 0); pt.box(s * x, 0, 0, 1.3, 0.7, 1.3, mix(col, [0, 0, 0], 0.4), 0); }
+  pt.box(0, tall - 1.1, 0, 2 * x + 0.9, 0.8, 0.7, mix(col, [0, 0, 0], 0.15), 0.1);
+  pt.box(0, tall - 2.6, 0.1, x * 1.1, 1.3, 0.25, hex('#fef3c7'), 0.05);
+  bunting(pt, x, tall - 1.2, 0.5, 1.4);
+}
+
+type Piece = { e: Entity; place: Place; z: number; busy: boolean };
+type Place = 'village' | 'forest' | 'gate';
+
 export async function makeWorld({ scene, root, n, stage, trackX, view }: { scene: Scene; root: Entity; n: number; stage: number; trackX: (p: number) => number; view: View }) {
-  const theme = stage >= 3 ? CITY : FOREST;
-  // The world: a real sky behind (sun, clouds and hills — or stars, a moon and a lit skyline for the city stages), a
-  // ground drawn in one shader (mown grass or paving, asphalt, lane lines, kerbs), and haze the colour of the horizon.
-  const night = theme === CITY, haze = night ? '#2b1a5c' : '#cfe8f5', tracks = Array.from({ length: n }, (_, p) => trackX(p));
-  scene.sky(haze); scene.fog(haze, 34, 80); scene.ambient(night ? '#aab4ff' : '#fff6e5', night ? 0.6 : 0.85);
-  const heaven = sky(scene, night, 0.63, view), earth = ground(scene, { tracks, lane: LANE, city: night, fog: haze, fogFrom: 34, fogTo: 80, size: [220, -FAR + 60], z: FAR / 2 - 5 });
+  const night = stage >= 3;
+  // Light: a strong, warm sun low over the right shoulder and a blue sky fill, so every shape has a bright side and a
+  // shaded side. Haze is kept far away and coloured like the sky's foot: the world stays saturated until the horizon.
+  const haze = night ? '#2b1a5c' : '#bde3f7', tracks = Array.from({ length: n }, (_, p) => trackX(p));
+  scene.sky(haze); scene.fog(haze, 45, 105); scene.ambient(night ? '#8f9cff' : '#bcd8ff', night ? 0.55 : 0.62);
+  const sun = scene.root.findByName('sun') as Entity | null;
+  if (sun?.light) { sun.light.color = color(night ? '#c7d2fe' : '#fff1d6'); sun.light.intensity = night ? 0.7 : 1.25; sun.setPosition(0, 0, 0); sun.setEulerAngles(-58, 35, 0); sun.rotateLocal(90, 0, 0); }
+  const heaven = sky(scene, night, 0.63, view), earth = ground(scene, { tracks, lane: LANE, city: night, fog: haze, fogFrom: 45, fogTo: 105, size: [220, -FAR + 70], z: FAR / 2 - 8 });
 
   // Models: every instance is a clone of one fitted original.
-  const N = '/assets/nature/', small = night ? [C + 'detail-parasol-a.glb', C + 'detail-parasol-b.glb', A + 'flag.glb', A + 'crate.glb', A + 'barrel.glb', A + 'fence-straight.glb'] : [N + 'plant_bush.glb', N + 'flower_redA.glb', N + 'grass_large.glb', N + 'plant_bushLarge.glb', N + 'flower_yellowA.glb', N + 'stump_round.glb', N + 'rock_largeA.glb', N + 'flower_purpleA.glb', N + 'log_stack.glb', N + 'mushroom_redGroup.glb', N + 'fence_simple.glb', N + 'sign.glb'];
-  const smallSize = night ? [2.2, 2.2, 2.4, 1.2, 1.2, 1.8] : [1.5, 0.8, 0.9, 2.2, 0.8, 1.0, 1.6, 0.8, 1.8, 0.9, 1.6, 1.4];
-  const distant = night ? [C + 'low-detail-building-a.glb', C + 'low-detail-building-c.glb', C + 'low-detail-building-e.glb', C + 'low-detail-building-wide-a.glb'] : [N + 'tree_oak.glb', N + 'tree_fat.glb', N + 'tree_detailed.glb', N + 'tree_pineTallA.glb'];
-  const [barrel, crate, coin, star, heart, props, nearProps, farProps] = await Promise.all([
+  const [barrel, crate, coin, star, heart, trees, bushes, farTrees] = await Promise.all([
     fitted(A + 'barrel.glb', 1.35, true), fitted(A + 'crate-strong.glb', 1.6, true), fitted(A + 'coin-gold.glb', 0.8), fitted(A + 'star.glb', 1.2), fitted(A + 'heart.glb', 1.2),
-    Promise.all(theme.props.map((url, i) => fitted(url, theme.size[i], true))),
-    Promise.all(small.map((url, i) => fitted(url, smallSize[i], true))), Promise.all(distant.map((url, i) => fitted(url, night ? 15 + i * 3 : 9 + i * 1.5, true))),
+    Promise.all([[N + 'tree_oak.glb', 9], [N + 'tree_fat.glb', 8], [N + 'tree_detailed.glb', 9.5], [N + 'tree_pineTallA.glb', 11], [A + 'tree.glb', 7]].map(([u, s]) => fitted(u as string, s as number, true))),
+    Promise.all([[N + 'plant_bushLarge.glb', 2.6], [N + 'flower_redA.glb', 1.1], [N + 'mushroom_redGroup.glb', 1.2], [N + 'plant_bush.glb', 1.8], [N + 'flower_yellowA.glb', 1.1], [N + 'rock_largeA.glb', 2], [N + 'log_stack.glb', 2]].map(([u, s]) => fitted(u as string, s as number, true))),
+    Promise.all((night ? [C + 'low-detail-building-a.glb', C + 'low-detail-building-c.glb', C + 'low-detail-building-e.glb', C + 'low-detail-building-wide-a.glb'] : [N + 'tree_oak.glb', N + 'tree_fat.glb', N + 'tree_detailed.glb', N + 'tree_pineTallA.glb']).map((u, i) => fitted(u, night ? 15 + i * 3 : 10 + i * 1.5, true))),
   ]);
 
   const dark = shade(), gold = glowLook('#fde047', 0.75), glowQuad = shapes.quad(2, 2);
@@ -45,26 +149,52 @@ export async function makeWorld({ scene, root, n, stage, trackX, view }: { scene
   };
   // One of each, hidden: the stage warms up whatever is in the scene before "Go", so the first barrel costs nothing.
   (Object.keys(build) as Kind[]).forEach((kind) => { const g = node(root); build[kind](g, [0]); g.enabled = false; });
-  // Scenery: a conveyor of props down both sides, recycled to the far end as they pass the camera.
-  const edge = (n === 1 ? 0 : 4.2) + LANE * 1.65 + 0.6, span = -FAR + 12;
-  const row = (count: number, pick: (i: number) => Entity, x: (i: number, side: number) => number) => Array.from({ length: count }, (_, i) => {
-    const side = i % 2 ? 1 : -1, px = side * x(i, side), z = FAR + ((i + Math.random() * 0.6) / count) * span, e = put(root, pick(i), px, 0, z);
-    e.setLocalEulerAngles(0, Math.random() * 360, 0);
-    return { e, x: px, z };
-  });
-  // Three depths of scenery, so the world has a front, a middle and a back: small things right by the kerb (they
-  // whip past — that is where speed is felt), the trees or buildings behind them, and big far ones that barely move.
-  const scenery = [
-    ...row(44, (i) => nearProps[i % nearProps.length], () => edge + 0.4 + Math.random() * 2.2),
-    ...row(28, (i) => props[i % 6], (i) => edge + 3.2 + theme.size[i % 6] * 0.45 + Math.random() * 3),
-    ...row(16, (i) => farProps[i % farProps.length], () => edge + (night ? 24 : 12) + Math.random() * 10),
-  ];
+
+  // ---- the route ----
+  const edge = (n === 1 ? 0 : 4.2) + LANE * 1.65 + 0.45, look = painted(), rnd = (a: number, b: number) => a + Math.random() * (b - a);
+  const pieces: Piece[] = [], make = (place: Place, e: Entity) => { e.enabled = false; root.addChild(e); pieces.push({ e, place, z: 0, busy: false }); };
+  const SLOTS = Math.ceil((12 - FAR + 24) / SEG) + 1; // enough pieces to fill the whole view with one place
+  for (let k = 0; k < SLOTS; k++) {
+    // A village piece: houses both sides on a strip of pavement, and now and then flags across the road.
+    const pt = new Paint();
+    for (const s of [-1, 1]) { houses(pt, s, edge + 0.9 + Math.random() * 0.4); pt.quad(s > 0 ? [[edge - 0.1, 0.02, SEG / 2], [edge + 1.4, 0.02, SEG / 2], [edge + 1.4, 0.02, -SEG / 2], [edge - 0.1, 0.02, -SEG / 2]] : [[-edge - 1.4, 0.02, SEG / 2], [-edge + 0.1, 0.02, SEG / 2], [-edge + 0.1, 0.02, -SEG / 2], [-edge - 1.4, 0.02, -SEG / 2]], [0, 1, 0], [hex('#e7d3b0')]); }
+    if (k % 2 === 0) bunting(pt, edge + 1.2, 6.2, rnd(-4, 4), 1.2);
+    make('village', node(root, pt.mesh(), look));
+    // A forest piece: big trees close to the road, bushes and flowers at their feet.
+    const f = node(root);
+    for (const s of [-1, 1]) {
+      for (let j = 0; j < 2; j++) { const t = put(f, pick(trees), s * (edge + rnd(1.6, 3.4) + j * 3.2), 0, rnd(-SEG / 2, SEG / 2)); t.setLocalEulerAngles(0, rnd(0, 360), 0); const sc = rnd(0.85, 1.25); t.setLocalScale(sc, sc, sc); }
+      for (let j = 0; j < 3; j++) put(f, pick(bushes), s * (edge + rnd(0.4, 1.6)), 0, rnd(-SEG / 2, SEG / 2)).setLocalEulerAngles(0, rnd(0, 360), 0);
+    }
+    make('forest', f);
+  }
+  for (let k = 0; k < 3; k++) { const pt = new Paint(); gate(pt, edge + 0.6, 7.5, hex(['#dc2626', '#2563eb', '#7c3aed'][k])); make('gate', node(root, pt.mesh(), look)); }
+  // Far away, behind everything: big trees or a skyline that barely moves.
+  const far = Array.from({ length: 18 }, (_, i) => { const side = i % 2 ? 1 : -1, x = side * (edge + (night ? 24 : 14) + Math.random() * 12), z = FAR + ((i + Math.random() * 0.6) / 18) * (-FAR + 12); return { e: put(root, farTrees[i % farTrees.length], x, 0, z), x, z }; });
+
+  // What comes next: a few pieces of one place, a gate, a few of another… The run starts in the village.
+  const plan = { place: 'village' as Place, left: 7, gate: false };
+  const nextPlace = (): Place => {
+    if (plan.gate) { plan.gate = false; return 'gate'; }
+    if (--plan.left > 0) return plan.place;
+    plan.place = plan.place === 'village' ? 'forest' : 'village'; plan.left = 6 + Math.floor(Math.random() * 4); plan.gate = true;
+    return nextPlace();
+  };
+  const lay = (z: number) => { const place = nextPlace(), piece = pieces.find((p) => p.place === place && !p.busy) ?? pieces.find((p) => p.place === 'village' && !p.busy)!; piece.busy = true; piece.z = z; piece.e.enabled = true; piece.e.setLocalPosition(0, 0, z); };
+  let tail = 12 - SEG / 2;
+  while (tail > FAR - 24) { lay(tail); tail -= SEG; }
+
   return {
     build, dark,
     world: {
       drive(move: number, dist: number, _dt: number) {
-        for (const s of scenery) { if ((s.z += move) > 12) s.z += FAR - 12; s.e.setLocalPosition(s.x, 0, s.z); }
+        tail += move;
+        for (const p of pieces) if (p.busy) { p.z += move; if (p.z > 12 + SEG / 2) { p.busy = false; p.e.enabled = false; } else p.e.setLocalPosition(0, 0, p.z); }
+        while (tail > FAR - 24) { lay(tail); tail -= SEG; }
+        for (const s of far) { if ((s.z += move * 0.6) > 12) s.z += FAR - 24; s.e.setLocalPosition(s.x, 0, s.z); }
         heaven.drive(dist); earth.drive(dist);
+        // The road ahead sweeps one way and the other, and rolls over gentle crests.
+        bend(0.0055 * Math.sin(dist / 110) + 0.0018 * Math.sin(dist / 41 + 1), -0.0012 + 0.0016 * Math.sin(dist / 140 + 2));
       },
     },
   };
