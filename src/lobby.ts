@@ -7,7 +7,7 @@ import {
   GAMMA_SRGB, PIXELFORMAT_RGBA8, SEMANTIC_POSITION, SHADOW_PCF3_32F, TONEMAP_LINEAR,
   type AnimTrack, type Asset, type ContainerResource,
 } from 'playcanvas';
-import { app, boundsOf, clippable, instanced, instantiate, keep, mount, setClip, shapes, unmount } from './engine.ts';
+import { app, boundsOf, clippable, instantiate, keep, mount, setClip, shapes, unmount } from './engine.ts';
 import { bursts as makeBursts } from './kit.ts';
 import { PLAYER_COLORS, effects, pace } from './pace.ts';
 
@@ -160,7 +160,7 @@ async function build() {
   // ---- the big picture: three runners coming down the road ----
   const main = place(), camera = eye(main, [0, 2, 8], [0, 1.5, 0], 38, 0), back = wash(camera, '#3a1fc4', '#ff8ccf', '#ffe7a3', [0.62, 0.6], 0.5);
   const passMain = route(main, 84), clouds = [[-16, 15, -40, 2.1], [9, 19, -46, 2.8], [30, 13, -44, 2.2], [-38, 21, -50, 3], [50, 22, -52, 3], [-6, 29, -48, 2.4], [22, 32, -50, 2.6]].map(([x, y, z, k]) => ({ e: cloud(main, x, y, z, k), x, y, z }));
-  const band = await Promise.all(CAST.map((hex, i) => actor(main, hex, i < 2 ? i : undefined))), titleBarrels = [0, 1].map(() => copy(main, barrel)), titleCoins = Array.from({ length: 8 }, () => copy(main, coin));
+  const band = await Promise.all(CAST.map((hex, i) => actor(main, hex, i < 2 ? i : undefined))), titleCoins = Array.from({ length: 8 }, () => copy(main, coin));
   const AT = [[-1.55, 0.5], [0.15, -0.3], [-3.1, -2.6]];
   // A party along the road: bunting strung across it every few metres, streaming overhead as the kids run, and confetti
   // drifting down through the light. It fills the sky with colour and says how fast they are going.
@@ -173,8 +173,8 @@ async function build() {
     for (let k = 0; k < 17; k++) { const u = k / 16 - 0.5, f = put(e, flagMesh, flagLooks[(k + g) % 6], u * span, 4.6 - sag * (1 - (2 * u) ** 2), 0, false); f.setLocalEulerAngles(0, 0, (k % 2 ? 4 : -4)); }
     return e;
   });
-  const confetti = keep(() => instanced(main, shapes.facets(0.07), 90)), drift = Array.from({ length: 90 }, () => ({ x: (Math.random() - 0.5) * 12, y: Math.random() * 7, z: -3 + Math.random() * 6, v: 0.6 + Math.random() * 0.9, w: Math.random() * 6 }));
-  drift.forEach((_, i) => confetti.paint(i, ['#ff4f9a', '#ffd23d', '#3de1ff', '#7dff5a', '#ffffff', '#b36bff'][i % 6]));
+  // Confetti is paper: lit, two-sided, tumbling, so each piece flashes as it turns to the light.
+  const paper = keep(() => shapes.box(0.2, 0.12, 0.012)), drift = Array.from({ length: 56 }, (_, i) => ({ e: put(main, paper, flagLooks[i % 6], 0, 0, 0, false), x: (Math.random() - 0.5) * 12, y: Math.random() * 7, z: -3 + Math.random() * 6, v: 0.5 + Math.random() * 0.7, w: Math.random() * 6, s: 120 + Math.random() * 240 }));
   const dust = burstsOf(main);
   // ---- the podium, on its own lawn ----
   const lawn = place(); put(lawn, grassMesh, grass, 0, 0, 0, false);
@@ -274,9 +274,9 @@ async function build() {
 
   // ---- every frame ----
   let mood: Mood = { shot: 'title' }, since = 0, t = 0, on = false, frame: CameraFrame | undefined;
-  const from = new Vec3(), aim = new Vec3(), goal = new Vec3(), look = new Vec3(), cheers = burstsOf(lawn), was = [0, 0];
+  const from = new Vec3(), aim = new Vec3(), goal = new Vec3(), look = new Vec3(), cheers = burstsOf(lawn);
   const SHOTS: Record<Shot, { in: Entity; from: number[]; to: number[]; fov: number }> = {
-    title: { in: main, from: [0.95, 0.75, 5.9], to: [0.95, 1.45, 0], fov: 40 }, sky: { in: main, from: [0.4, 3.5, 9], to: [0.4, 9.5, -8], fov: 46 },
+    title: { in: main, from: [1.15, 1.0, 7.4], to: [1.15, 1.35, 0], fov: 38 }, sky: { in: main, from: [0.4, 3.5, 9], to: [0.4, 9.5, -8], fov: 46 },
     podium: { in: lawn, from: [1.7, 2.1, 9.2], to: [1.7, 2.35, 0], fov: 34 }, swap: { in: lawn, from: [0, 2.2, 10.5], to: [0, 1.1, 0], fov: 34 },
   };
   let fresh = true; // the first frame after the menus appear starts on the shot, it does not fly in from wherever the camera was
@@ -293,17 +293,15 @@ async function build() {
     if (main.enabled) {
       passMain(t * SPEED);
       clouds.forEach((c, i) => c.e.setLocalPosition(((c.x + t * (0.5 + i * 0.07) + 55) % 110) - 55, c.y, c.z));
-      const lap = t % 5.2, z = [16 - lap * SPEED, 16 - ((t + 2.6) % 5.2) * SPEED]; // a barrel for each of the two in front, in turn
+      // A sprint, all out. (Leaping barrels, seen from the front, read as floating.)
       band.forEach((a, i) => {
-        const lift = i < 2 ? Math.max(0, 1 - ((z[i] - AT[i][1]) / 3.1) ** 2) : 0, stride = (t * 2.9 + i * 0.5) % 1;
-        a.root.setLocalPosition(AT[i][0], lift * 0.85 + Math.abs(Math.sin(stride * Math.PI)) * 0.06, AT[i][1]); a.root.setLocalEulerAngles(lift > 0 ? 2 : 9, 8 + i * 5, Math.sin(t * 5.8 + i) * 2.5); a.act('Running', 0.1, lift > 0 ? 0.6 : 1.15); // (the jump clip tucks the feet up at the lens: a leap in full stride reads better from the front)
-        if (i < 2 && lift === 0 && ((stride < 0.5) !== (((t - dt) * 2.9 + i * 0.5) % 1 < 0.5))) dust.burst(AT[i][0] + (stride < 0.5 ? 0.25 : -0.25), 0.05, AT[i][1] - 0.2, '#fff0d6', 3, 1.6);
-        if (i < 2 && was[i] > 0.15 && lift === 0) dust.burst(AT[i][0], 0.05, AT[i][1], '#fff0d6', 14, 3.2); if (i < 2) was[i] = lift;
+        const stride = (t * 2.9 + i * 0.5) % 1;
+        a.root.setLocalPosition(AT[i][0], Math.abs(Math.sin(stride * Math.PI)) * 0.06, AT[i][1]); a.root.setLocalEulerAngles(9, 20 + i * 6, Math.sin(t * 5.8 + i) * 2.5); a.act('Running', 0.1, 1.15);
+        if (i < 2 && ((stride < 0.5) !== (((t - dt) * 2.9 + i * 0.5) % 1 < 0.5))) dust.burst(AT[i][0] + (stride < 0.5 ? 0.25 : -0.25), 0.05, AT[i][1] - 0.2, '#ffc9de', 3, 1.6);
       });
       garlands.forEach((g, i) => (g.enabled = mood.shot === 'title') && g.setLocalPosition(0.4, 0, (((i * 9 - t * SPEED) % 45) + 45) % 45 - 38));
-      drift.forEach((d, i) => { d.y -= d.v * dt; if (d.y < -0.2) { d.y = 7; d.x = (Math.random() - 0.5) * 12; } confetti.place(i, d.x + Math.sin(t * 1.7 + d.w) * 0.35, d.y, d.z, 0.8 + 0.5 * Math.abs(Math.sin(t * 4 + d.w))); }); confetti.commit();
+      drift.forEach((d) => { d.y -= d.v * dt; if (d.y < -0.2) { d.y = 7; d.x = (Math.random() - 0.5) * 12; } d.e.enabled = mood.shot === 'title'; d.e.setLocalPosition(d.x + Math.sin(t * 1.7 + d.w) * 0.35, d.y, d.z); d.e.setLocalEulerAngles(t * d.s + d.w * 40, t * d.s * 0.7, d.w * 30); });
       dust.update(dt);
-      titleBarrels.forEach((b, i) => { b.enabled = z[i] > -30 && z[i] < 2.4; b.setLocalPosition(AT[i][0], 0, z[i]); });
       titleCoins.forEach((c, i) => { const cz = 9 - ((t * SPEED + i * 2.2) % 30); c.enabled = true; c.setLocalPosition(-3.5, 1, cz - 3); c.setLocalEulerAngles(0, t * 240 + i * 30, 0); });
     }
     if (lawn.enabled) {
