@@ -2,9 +2,10 @@
 // tracker reading and every frame of the game is timed against what the people in the footage actually did.
 //   node tools/gauntlet/people.mjs prep <clip> [variant]            → .gauntlet/refs/people/y4m/<clip>-<variant>.y4m
 //   node tools/gauntlet/people.mjs run <clip> [variant] [--secs 60] [--n 1|2] [--out DIR] [--url URL]
+//   … --feed video: the clip plays in a hidden <video> that is the camera (Chrome's file camera stalls on a busy machine)
 //   node tools/gauntlet/people.mjs score <clip> [variant] --out DIR      → the same numbers again from a run's raw.json
 // Variants of the same footage, so the labels hold for all of them: clean · dim (a dark, noisy, smeared room) ·
-// near (too close: legs cut off at the knees) · away (the room is empty for 5 s in the middle, then they are back).
+// near (too close: legs cut off at the knees) · fast (1.5× as quick) · small (half size: a child) · backlit (a bright window behind them) · away (the room is empty for 5 s in the middle, then they are back).
 // Every frame carries its own number in a 12-bit stamp in the top-left corner; the page reads it back from the <video>,
 // so each reading is tied to the exact frame it came from. Labels (by eye) are in people.json next to this file.
 // The footage stays in .gauntlet/refs/people/, local only. Serves ./dist unless --url is given: `bun run build` first.
@@ -18,11 +19,17 @@ const PEOPLE = join(MAIN, '.gauntlet/refs/people'), LABELS = JSON.parse(readFile
 const [cmd, clip = 'squats', ...rest] = process.argv.slice(2), opt = (k, d) => { const i = rest.indexOf(`--${k}`); return i < 0 ? d : rest[i + 1]; };
 const variant = rest[0] && !rest[0].startsWith('--') ? rest[0] : 'clean', sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const y4m = join(PEOPLE, 'y4m', `${clip}-${variant}.y4m`);
+// The labels for this variant: the same moves, at the variant's own pace (fast plays the footage 1.5× as quick).
+const SPEED = { fast: 1.5 }[variant] ?? 1;
+const labels = () => { const L = LABELS[clip], k = (f) => Math.round(f / SPEED); return { ...L, frames: k(L.frames), moves: (L.moves ?? []).map((m) => ({ ...m, span: m.span?.map(k), squats: m.squats?.map(k), jumps: m.jumps?.map((j) => j.map(k)) })) }; };
 
 const VARIANTS = {
   clean: '',
   dim: "lutyuv=y='val*0.3+8':u='128+(val-128)*0.55':v='128+(val-128)*0.55',noise=c0s=16:c0f=t+u:c1s=6:c1f=t+u,tmix=frames=2,",
   near: 'crop=iw*0.7:ih*0.7:iw*0.15:0,scale=1280:720,',
+  fast: 'setpts=PTS/1.5,', // everything one and a half times as quick: a child's hop, a quick bob (labels scale with it)
+  backlit: "lutyuv=y='if(gt(val\\,165)\\,255\\,val*0.33)':u='128+(val-128)*0.4':v='128+(val-128)*0.4',noise=c0s=10:c0f=t+u,", // a bright window behind: the room blown out, the person a dark shape
+  small: 'scale=iw*0.5:ih*0.5,pad=1280:720:(ow-iw)/2:ih*0.55:color=0x9a948c,', // half the size in the picture: a child, or someone at the back of the room
   away: '', // built below: it needs the empty room
 };
 function prep() {
@@ -36,12 +43,18 @@ function prep() {
     const plate = join(PEOPLE, 'y4m', `${clip}-plate.png`), from = Math.round(L.frames * 0.4), to = from + Math.round(L.fps * 5);
     execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', src, '-vf', `fps=${L.fps},select='not(mod(n\\,${Math.floor(L.frames / 41)}))',scale=1280:720,tmedian=radius=20`, '-fps_mode', 'vfr', '-update', '1', plate]);
     execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', src, '-loop', '1', '-i', plate, '-filter_complex', `[0:v]fps=${L.fps},scale=1280:720,setsar=1[a];[1:v]scale=1280:720,setsar=1[b];[a][b]overlay=enable='between(n\\,${from}\\,${to - 1})':shortest=1,${tail}`, '-frames:v', String(L.frames), '-pix_fmt', 'yuv420p', '-f', 'yuv4mpegpipe', y4m]);
+    mp4();
     return console.log(y4m, `(empty from frame ${from} to ${to})`);
   }
   if (!(variant in VARIANTS)) throw Error(`variants: ${Object.keys(VARIANTS).join(' ')}`);
-  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', src, '-vf', `${VARIANTS[variant]}${tail}`, '-frames:v', String(L.frames), '-pix_fmt', 'yuv420p', '-f', 'yuv4mpegpipe', y4m]);
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', src, '-vf', `${VARIANTS[variant]}${tail}`, '-frames:v', String(Math.round(L.frames / SPEED)), '-pix_fmt', 'yuv420p', '-f', 'yuv4mpegpipe', y4m]);
+  mp4();
   console.log(y4m);
 }
+
+// The same frames as an mp4 (near-lossless, a keyframe every second), for `--feed video`.
+const clipMp4 = y4m.replace(/\.y4m$/, '.mp4');
+const mp4 = () => execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', y4m, '-c:v', 'libx264', '-crf', '12', '-preset', 'fast', '-g', String(LABELS[clip].fps), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', clipMp4]);
 
 // ---- in the page: everything is timed on its own clock and handed back at the end -----------------------------------------
 function rig() {
@@ -58,10 +71,10 @@ function rig() {
     } catch (e) { P.errors.push(String(e)); }
   });
   const hook = setInterval(() => {
-    const v = document.querySelector('video'), r = window.__romp;
+    const v = [...document.querySelectorAll('video')].find((e) => e.srcObject), r = window.__romp;
     if (!v?.srcObject || !r) return;
     clearInterval(hook); watch(v);
-    const pick = (pl) => [pl.present ? 1 : 0, +pl.lift.toFixed(3), +pl.liftV.toFixed(3), +pl.steer.toFixed(3), +(pl.frame?.sw ?? 0).toFixed(4)];
+    const pick = (pl) => [pl.present ? 1 : 0, +pl.lift.toFixed(3), +pl.liftV.toFixed(3), +pl.steer.toFixed(3), +(pl.frame?.sw ?? 0).toFixed(4), ...[11, 12, 23, 24].flatMap((k) => (pl.body?.[k] ?? [0, 0, 0]).map((v) => +v.toFixed(4)))]; // + raw shoulders and hips [x, y, vis], for replaying the rules offline
     r.listen.reading = (t, seat, frame) => P.readings.push([t, performance.now(), seat, frame, pick(r.players[0]), pick(r.players[1])]);
     P.tuning = { ...r.tuning };
   }, 5);
@@ -78,7 +91,7 @@ function rig() {
 async function measure() {
   if (!existsSync(y4m)) throw Error(`no ${y4m}: run \`node tools/gauntlet/people.mjs prep ${clip} ${variant}\` first`);
   const { chromium } = createRequire(join(MAIN, '.gauntlet/'))('playwright-core');
-  const L = LABELS[clip], n = +opt('n', Math.min(2, L.people)), secs = +opt('secs', 60), out = resolve(opt('out', `/tmp/romp-people-${clip}-${variant}-${process.pid}`));
+  const L = labels(), n = +opt('n', Math.min(2, L.people)), secs = +opt('secs', 60), out = resolve(opt('out', `/tmp/romp-people-${clip}-${variant}-${process.pid}`));
   mkdirSync(out, { recursive: true });
   // Two measurements at a time on this machine at most (shared with play.mjs), or every number is a lie.
   let slot; const free = () => { if (slot) { try { rmdirSync(slot); } catch {} slot = undefined; } };
@@ -91,12 +104,26 @@ async function measure() {
     server = spawn('node_modules/.bin/vite', ['preview', '--port', port, '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore' }); process.on('exit', () => server.kill());
     url = `http://127.0.0.1:${port}`; for (let i = 0; i < 60; i++) { try { if ((await fetch(url)).ok) break; } catch {} await sleep(250); }
   }
-  const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--use-angle=metal', '--hide-scrollbars', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${y4m}`] });
+  const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--use-angle=metal', '--hide-scrollbars', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${y4m}`, ...(opt('chrome') ? opt('chrome').split(' ') : [])] });
   const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } }), p = await ctx.newPage(), errors = [];
   p.on('pageerror', (e) => errors.push(String(e))); p.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await p.addInitScript(rig);
   if (opt('store')) await p.addInitScript((kv) => { for (const pair of kv.split(',')) { const [k, v] = pair.split('='); localStorage.setItem(k, v); } }, opt('store')); // e.g. --store romp.look=camera
   const now = () => p.evaluate(() => performance.now()), marks = {};
+  if (opt('feed') === 'video') {
+    // The camera is the clip itself, playing in a hidden <video> and captured from it: Chrome's file-fed fake camera
+    // stops for good when this machine is very busy (it does on an empty page too), a playing video does not.
+    if (!existsSync(clipMp4)) mp4();
+    await p.route('**/__clip.mp4', (r) => r.fulfill({ path: clipMp4, contentType: 'video/mp4' }));
+    await p.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const v = Object.assign(document.createElement('video'), { src: '/__clip.mp4', muted: true, loop: true, playsInline: true });
+        v.style.cssText = 'position:fixed;width:2px;height:2px;opacity:0;pointer-events:none';
+        document.documentElement.append(v); await v.play();
+        return v.captureStream();
+      };
+    });
+  }
   await p.goto(`${url}/?probe`);
   await p.waitForSelector('button:has-text("Start")'); marks.startShown = await now();
   await p.waitForTimeout(+opt('wait', 3000)); // a person reads the title for a moment before tapping Start
@@ -110,7 +137,7 @@ async function measure() {
   await p.waitForFunction(() => window.__run, null, { timeout: 30000 }); marks.scene = await now();
   await p.waitForFunction(() => getComputedStyle(document.querySelector('.stage canvas')).visibility === 'visible', null, { timeout: 30000 }); marks.drawn = await now();
   await p.waitForTimeout(secs * 1000);
-  const data = await p.evaluate(() => { const v = document.querySelector('video'), t = v?.srcObject?.getVideoTracks()[0]; window.__probe.cam = { track: t?.readyState, muted: t?.muted, paused: v?.paused, ready: v?.readyState, time: v?.currentTime }; return window.__probe; });
+  const data = await p.evaluate(() => { const v = [...document.querySelectorAll('video')].find((e) => e.srcObject), t = v?.srcObject?.getVideoTracks()[0]; window.__probe.cam = { track: t?.readyState, muted: t?.muted, paused: v?.paused, ready: v?.readyState, time: v?.currentTime }; return window.__probe; });
   const [delegate, camera, model, boot] = await p.evaluate(() => [window.__romp.perf.delegate, window.__romp.track.camera, window.__romp.track.modelMs, window.__romp.track.boot]);
   await p.screenshot({ path: join(out, 'end.png') });
   writeFileSync(join(out, 'raw.json'), JSON.stringify({ marks, data }));
@@ -238,8 +265,12 @@ function score(L, n, marks, data, info) {
 }
 
 // Score an earlier run again (new labels, new rules) from its raw.json: `people.mjs score <clip> [variant] --out DIR [--n 2]`.
-function rescore() {
-  const L = LABELS[clip], out = resolve(opt('out')), { marks, data } = JSON.parse(readFileSync(join(out, 'raw.json')));
-  console.log(JSON.stringify(score(L, +opt('n', Math.min(2, L.people)), marks, data, {})));
+// `--rules file.mjs`: replay the run's raw shoulders and hips through other jump/duck rules first (its default export
+// rewrites each reading's lift so the scorer sees that rule's decisions; see tools/gauntlet/rules.mjs).
+async function rescore() {
+  const L = labels(), out = resolve(opt('out')), { marks, data } = JSON.parse(readFileSync(join(out, 'raw.json'))), n = +opt('n', Math.min(2, L.people));
+  if (opt('rules')) (await import(resolve(opt('rules')))).default(data, n, opt('rule'));
+  for (const kv of opt('tune', '').split(',').filter(Boolean)) { const [k, v] = kv.split('='); data.tuning[k] = +v; } // --tune riseFast=2.5,dropFast=2: the same readings, other thresholds (tracker numbers only)
+  console.log(JSON.stringify(score(L, n, marks, data, {})));
 }
-if (cmd === 'prep') prep(); else if (cmd === 'run') await measure(); else if (cmd === 'score') rescore(); else console.log('usage: people.mjs prep|run|score <clip> [variant] …');
+if (cmd === 'prep') prep(); else if (cmd === 'run') await measure(); else if (cmd === 'score') await rescore(); else console.log('usage: people.mjs prep|run|score <clip> [variant] …');

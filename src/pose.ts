@@ -49,7 +49,10 @@ export const tuning = {
   handHold: 0.25, // seconds a hand keeps its last position after tracking loses it — stops flicker
   jump: 0.3, // lift above this = in the air
   crouch: -0.6, // lift below this = ducking
-  riseFast: 1.5, dropFast: 1.2, // lift speed (shoulder-widths/s) that says "this is a jump / a squat" once it is 40% of the way there
+  // Lift speed (shoulder-widths/s) that says "this is a jump / a squat" once it is 40% of the way there. Quick enough that
+  // a real squat or jump is still caught as early as ever (measured on footage), but a sideways lean, a wider stance or
+  // standing tall again — a quick dip or rise of a quarter shoulder-width — no longer jumps or ducks the runner.
+  riseFast: 2.5, dropFast: 2,
   leanOver: 0.3, // |lean| above this = leaning
   handUp: 0.5, // hand y above this = raised
   freezeStill: 1.5, // Freeze: movement rate (shoulder-widths of limb travel per second) that counts as "you moved"

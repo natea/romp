@@ -17,6 +17,11 @@
         { "span": [60, 500], "squats": [102, 153, 204, 258, 306, 360, 414, 468] }
       ]
     },
+    "leans": {
+      "src": "local .gauntlet/refs/people/leans.mp4, 0-38 s (a workout video; where it was downloaded from was not recorded)", "fps": 30, "frames": 1130, "people": 1,
+      "about": "Side reaches (a deep sideways bend, the shoulders tip and drop) and knee crunches, standing in one place: no squats and no jumps, so every jump or duck the game shows is false.",
+      "moves": [{ "squats": [], "jumps": [] }]
+    },
     "dim": { "src": "https://www.youtube.com/watch?v=kqmQZZnSJwQ 5-40s", "fps": 30, "frames": 1050, "people": 4, "moves": [] }
   }
 }
