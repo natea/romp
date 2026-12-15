@@ -53,7 +53,6 @@ export const tuning = {
   leanOver: 0.3, // |lean| above this = leaning
   handUp: 0.5, // hand y above this = raised
   freezeStill: 1.5, // Freeze: movement rate (shoulder-widths of limb travel per second) that counts as "you moved"
-  standBand: 0.25, // |lift| inside this counts as "standing"; the baseline follows it slowly
   energyDeadband: 0.05, // per-landmark travel (shoulder-widths/frame) ignored as jitter
   energyPerPoint: 12, // shoulder-widths of summed limb travel per activity point
   model: (stored('romp.model') === 'lite' ? 'lite' : 'full') as 'lite' | 'full', // full: steadier wrists, a few ms slower. Switchable on the Tracking screen.
@@ -194,7 +193,16 @@ const resetFilters = (F: ReturnType<typeof mkFilters>) =>
 const prev: (NormalizedLandmark[] | null)[] = [null, null];
 const lastApply = [0, 0], strangers = [0, 0]; // strangers: readings in a row that belonged to the other side
 // Each player's own standing shoulder height: learned while they stand, re-learned if they walk to a new spot.
-const stand = [{ y: NaN, x: NaN, since: 0, ratio: 0 }, { y: NaN, x: NaN, since: 0, ratio: 0 }];
+// `seen`: the last few seconds of shoulder height, for the standing height they keep coming back to (see standingY).
+const stand = [{ y: NaN, x: NaN, ratio: 0, seen: [] as number[][] }, { y: NaN, x: NaN, ratio: 0, seen: [] as number[][] }];
+// Where someone stands, from the last 5 s of their shoulder height: a high point of it (70% of the time they were lower,
+// i.e. squatting or simply standing; 30% higher). Short jumps and squats both fall outside it, so it is still right
+// for a player who squats half the time — and right a second after they first appear, even if that was mid-squat.
+export function standingY(seen: number[][], now: number) {
+  while (seen.length && now - seen[0][0] > 5000) seen.shift();
+  const ys = seen.map((s) => s[1]).sort((a, b) => a - b);
+  return ys[Math.floor((ys.length - 1) * 0.3)];
+}
 // `now` is when the frame was captured, so every reading carries its true age and speeds use true frame spacing.
 // With two players each has a tracker of their own, looking at their own side of the picture (see startWorker): a
 // reading then arrives for one `seat` at a time, in its own rhythm. With one player, one tracker sees the whole frame.
@@ -213,7 +221,7 @@ function apply(poses: NormalizedLandmark[][], aspect: number, now = performance.
     lastApply[i] = now;
     const lm = slots[i], F = filters[i], st = stand[i];
     pl.present = !!lm;
-    if (!lm) return void ((prev[i] = null), (st.y = st.x = NaN), (st.ratio = 0), resetFilters(F));
+    if (!lm) return void ((prev[i] = null), (st.y = st.x = NaN), (st.ratio = 0), (st.seen.length = 0), resetFilters(F));
 
     // The shoulder frame is smoothed harder than the hands: its noise is multiplied into every hand reading.
     const raw = bodyFrame(lm, aspect);
@@ -242,10 +250,12 @@ function apply(poses: NormalizedLandmark[][], aspect: number, now = performance.
       }
     });
 
-    if (Number.isNaN(st.y)) st.y = raw.y;
+    // The standing height follows where they keep standing (standingY), never where they happen to be: a baseline
+    // learned mid-squat used to read every stand-up as a jump, for the rest of the round.
+    st.seen.push([now, raw.y]);
+    const usual = standingY(st.seen, now);
+    st.y = Number.isNaN(st.y) ? raw.y : st.y + (usual - st.y) * Math.min(1, dt * 3);
     const lift = (st.y - raw.y) / f.sw;
-    if (Math.abs(lift) < tuning.standBand) { st.y += (raw.y - st.y) * 0.02; st.since = now; }
-    else if (now - st.since > 4000) st.y = raw.y; // out of band for 4s = they moved, not a 4s squat
     pl.lift = F.lift.next(lift, dt);
     pl.liftV = F.lift.dx;
     pl.lean = F.lean.next(leanOf(lm, aspect), dt);

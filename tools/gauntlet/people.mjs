@@ -111,12 +111,34 @@ async function measure() {
   const data = await p.evaluate(() => window.__probe);
   const [delegate, camera, model, boot] = await p.evaluate(() => [window.__romp.perf.delegate, window.__romp.track.camera, window.__romp.track.modelMs, window.__romp.track.boot]);
   await p.screenshot({ path: join(out, 'end.png') });
-  await b.close(); server?.kill(); free();
   writeFileSync(join(out, 'raw.json'), JSON.stringify({ marks, data }));
+  await p.setContent(plot(L, marks, data)); await p.screenshot({ path: join(out, 'timeline.png') });
+  await b.close(); server?.kill(); free();
   const result = score(L, n, marks, data, { delegate, camera, model: +model.toFixed(1), boot: Object.fromEntries(Object.entries(boot ?? {}).map(([k, v]) => [k, Math.round(v - marks.startPressed)])) });
   result.errors = [...new Set([...errors, ...data.errors])].slice(0, 5);
   writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 1));
   console.log(out); console.log(JSON.stringify(result));
+}
+
+// ---- a picture: 20 s of player one's height (the tracker's lift) against what the person did ---------------------------
+function plot(L, marks, data) {
+  const t0 = marks.drawn + 2000, span = 20000, W = 1270, H = 420, y = (v) => H / 2 - v * 110, x = (t) => ((t - t0) / span) * W;
+  let loop = 0, prev = -1; const pts = [];
+  for (const r of data.readings) { const id = r[3]; if (id < 0) continue; if (id < prev - L.frames / 2) loop++; if (id !== prev) pts.push([loop * L.frames + id, r[0]]); prev = id; }
+  const tOf = (f) => { const i = pts.findIndex(([g]) => g >= f); return i > 0 ? pts[i - 1][1] + ((f - pts[i - 1][0]) * (pts[i][1] - pts[i - 1][1])) / (pts[i][0] - pts[i - 1][0] || 1) : NaN; };
+  const marksSvg = [];
+  for (let k = 0; k <= loop; k++) for (const m of L.moves ?? []) {
+    for (const [a, z] of m.jumps ?? []) { const xa = x(tOf(k * L.frames + a)), xz = x(tOf(k * L.frames + z)); if (xz > 0 && xa < W) marksSvg.push(`<rect x="${xa}" y="0" width="${Math.max(2, xz - xa)}" height="${H}" fill="#22c55e33"/>`); }
+    for (const s of m.squats ?? []) { const xs = x(tOf(k * L.frames + s)); if (xs > 0 && xs < W) marksSvg.push(`<line x1="${xs}" x2="${xs}" y1="0" y2="${H}" stroke="#3b82f6" stroke-width="2" stroke-dasharray="5 4"/>`); }
+  }
+  const line = data.readings.filter((r) => r[0] > t0 && r[0] < t0 + span && (r[2] < 1)).map((r) => `${x(r[0]).toFixed(1)},${y(r[4][1]).toFixed(1)}`).join(' ');
+  let was; const shown = [];
+  for (const [t, , run] of data.samples) { const st = run?.[0]?.[0]; if (st && st !== was && t > t0 && t < t0 + span) shown.push(`<circle cx="${x(t)}" cy="${st === 'Jump' ? 18 : st === 'Sitting' ? H - 18 : H / 2}" r="7" fill="${st === 'Jump' ? '#22c55e' : st === 'Sitting' ? '#3b82f6' : '#a1a1aa'}"/>`); was = st; }
+  const T = data.tuning;
+  return `<body style="margin:0;background:#0b0b10"><svg width="${W}" height="${H + 30}" font-family="sans-serif">${marksSvg.join('')}
+    <line x1="0" x2="${W}" y1="${y(T.jump)}" y2="${y(T.jump)}" stroke="#22c55e" stroke-opacity=".5"/><line x1="0" x2="${W}" y1="${y(T.crouch)}" y2="${y(T.crouch)}" stroke="#3b82f6" stroke-opacity=".5"/>
+    <line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="#52525b"/><polyline points="${line}" fill="none" stroke="#fde047" stroke-width="2.5"/>${shown.join('')}
+    <text x="8" y="${H + 22}" fill="#d4d4d8" font-size="16">Yellow: how high the tracker says player one stands. Green bands: jumps and blue dashes: squats, labelled by eye. Dots: the runner on screen switching to jump (top), duck (bottom), run (middle). 20 s.</text></svg></body>`;
 }
 
 // ---- scoring ----------------------------------------------------------------------------------------------------------

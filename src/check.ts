@@ -1,7 +1,7 @@
 // The one runnable check: `npm run check`. Fails if the input maths or the streak logic breaks.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { assignSlots, frameClock, handInZone, isAir, isLow, palm, leanOf, limbAngles, OneEuro, poseMatch, tuning } from './pose.ts';
+import { assignSlots, frameClock, standingY, handInZone, isAir, isLow, palm, leanOf, limbAngles, OneEuro, poseMatch, tuning } from './pose.ts';
 import { ACTIONS, KEYS, SIZES, SKILLS, course, cueOf, earOf, puppet } from './duel.ts';
 import { CHORDS, CHORD_TIME, chordEar, chordNotes, chordPrompts, isChord, spellChord } from './chords.ts';
 import { summary, DAY_GOAL } from './stats.ts';
@@ -124,6 +124,15 @@ assert.ok(daily[0].have === Math.min(daily[0].goal, 120));
   assert.ok(isLow(at(-0.3, -2.5)) && !isLow(at(-0.3, -0.3)) && !isLow(at(-0.1, -2.5)) && isLow(at(-0.7, 0)));
   assert.ok(isAir(at(0.15, 2.5)) && !isAir(at(0.15, 0.4)) && !isAir(at(0.05, 3)) && isAir(at(0.4, -1)));
   assert.ok(!isAir(at(-0.4, 3))); // driving up out of a squat is not a jump
+}
+
+// Standing height: a player who squats half the time (shoulders at y 0.5 standing, 0.6 squatting), with a jump now and
+// then (0.45), still stands at 0.5; and the last 5 s is all that counts.
+{
+  const seen: number[][] = [];
+  for (let t = 0; t < 6000; t += 33) seen.push([t, Math.floor(t / 750) % 2 ? 0.6 : t % 3000 < 300 ? 0.45 : 0.5]);
+  assert.equal(standingY(seen, 6000), 0.5);
+  assert.ok(seen[0][0] >= 1000);
 }
 
 // Chords: any octave, inversion or doubling counts; a missing or extra note does not.
