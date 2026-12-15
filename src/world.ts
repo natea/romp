@@ -184,15 +184,26 @@ export async function makeWorld({ scene, root, n, stage, trackX, view, horizon =
   bands(barrier, -BX, BX, 2.05, 0.85, 0.35, 13, YEL, INK);
   barrier.box(0, 2.9, 0, BX * 2 + 0.2, 0.14, 0.45, WHITE, 0);
   for (const s of [-1, 1]) { barrier.box(s * (BX + 0.35), 0, 0, 0.6, 3.3, 0.6, RED, 0.35); for (let k = 0; k < 3; k++) barrier.box(s * (BX + 0.35), 0.5 + k * 1.0, 0, 0.64, 0.35, 0.64, WHITE, 0); barrier.box(s * (BX + 0.35), 0, 0, 1.0, 0.25, 1.0, INK, 0); }
-  const block = new Paint();
-  block.box(0, 0, 0, 1.45, 0.35, 1.2, INK, 0);
-  for (let k = 0; k < 4; k++) block.box(0, 0.35 + k * 0.62, 0, 1.4, 0.62, 1.1, k % 2 ? WHITE : hex('#f97316'), 0.15);
-  block.box(0, 2.83, 0, 1.5, 0.12, 1.2, INK, 0); block.box(0, 2.95, 0, 0.3, 0.3, 0.3, hex('#fbbf24'), 0, hex('#fde68a'));
-  const [hurdleMesh, barrierMesh, blockMesh] = [hurdle, barrier, block].map((p) => p.mesh()), lamp = glowLook('#fbbf24', 0.9);
+  // Change lane: a market cart parked across the lane, as big as a car — body, wheels, a heap of fruit, a striped canopy
+  // on four poles, and warning lamps along its front. Three colourings.
+  const cart = (body: string, canopy: string) => {
+    const p = new Paint(), W = 1.62, D = 2.6, B = hex(body), C = hex(canopy);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) { p.box(sx * (W / 2 - 0.05), 0, sz * (D / 2 - 0.45), 0.2, 0.62, 0.62, INK, 0.1); p.box(sx * (W / 2 + 0.06), 0.21, sz * (D / 2 - 0.45), 0.04, 0.2, 0.2, YEL, 0); }
+    p.box(0, 0.45, 0, W, 1.15, D, B, 0.35, mix(B, [1, 1, 1], 0.2));
+    p.box(0, 0.6, D / 2 + 0.01, W - 0.3, 0.12, 0.02, WHITE, 0); p.box(0, 1.25, D / 2 + 0.01, W - 0.3, 0.12, 0.02, WHITE, 0);
+    const fruit = ['#ef4444', '#f97316', '#facc15', '#84cc16', '#dc2626', '#a855f7'];
+    for (let i = 0; i < 18; i++) { const sz = 0.28 + Math.random() * 0.12; p.box((Math.random() - 0.5) * (W - 0.4), 1.6 + Math.random() * 0.25, (Math.random() - 0.5) * (D - 0.5), sz, sz, sz, hex(fruit[i % fruit.length]), 0.1); }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) p.box(sx * (W / 2 - 0.08), 1.6, sz * (D / 2 - 0.08), 0.1, 1.9, 0.1, WHITE, 0);
+    const n = 6;
+    for (let k = 0; k < n; k++) { const x0 = -W / 2 - 0.2 + (k / n) * (W + 0.4), x1 = x0 + (W + 0.4) / n, c = k % 2 ? WHITE : C; p.box((x0 + x1) / 2, 3.45, 0, x1 - x0 + 0.002, 0.16, D + 0.4, c, 0, c); p.tri([[x0, 3.45, D / 2 + 0.2], [x1, 3.45, D / 2 + 0.2], [(x0 + x1) / 2, 3.05, D / 2 + 0.2]], [0, 0, 1], c); }
+    return p.mesh();
+  };
+  const carts = [cart('#2563eb', '#ef4444'), cart('#16a34a', '#facc15'), cart('#db2777', '#f97316')];
+  const [hurdleMesh, barrierMesh] = [hurdle, barrier].map((p) => p.mesh()), lamp = glowLook('#fbbf24', 0.9);
   const build: Record<Kind, (group: Entity, lanes: number[]) => Entity[]> = {
     barrels: (g) => [node(g, hurdleMesh, look)],
     beam: (g) => { for (let k = 0; k < 6; k++) node(g, glowQuad, lamp, [-BX + 0.4 + k * ((BX * 2 - 0.8) / 5), 2.98, 0.3]).setLocalScale(0.55, 0.55, 1); return [node(g, barrierMesh, look)]; },
-    crates: (g, lanes) => lanes.map((l) => { node(g, glowQuad, lamp, [l * LANE, 3.1, 0.25]).setLocalScale(0.9, 0.9, 1); return node(g, blockMesh, look, [l * LANE, 0, 0]); }),
+    crates: (g, lanes) => lanes.map((l) => { for (const s2 of [-1, 1]) node(g, glowQuad, lamp, [l * LANE + s2 * 0.55, 0.75, 1.36]).setLocalScale(0.6, 0.6, 1); return node(g, carts[Math.floor(Math.random() * carts.length)], look, [l * LANE, 0, 0]); }),
     coins: (g, lanes) => Array.from({ length: 5 }, (_, k) => { const c = put(g, coin, lanes[0] * LANE, 1.1, -k * 1.7); node(c, glowQuad, gold, [0, 0, -0.1]).setLocalScale(0.9, 0.9, 1); return c; }),
     magnet: (g, lanes) => [node(g, ringMesh, ringLook, [lanes[0] * LANE, 1.3, 0])],
     shield: (g, lanes) => { node(g, glowQuad, gold, [lanes[0] * LANE, 1.3, -0.2]).setLocalScale(1.7, 1.7, 1); return [put(g, heart, lanes[0] * LANE, 1.3, 0)]; },
