@@ -4,7 +4,7 @@
 // of light ties keys, cubes and gap together. Yellow, pink and blue ask (a lane, a jump, a duck); green only ever means done.
 import { BLEND_ADDITIVEALPHA, BLEND_NORMAL, CULLFACE_NONE, FILTER_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR, ADDRESS_CLAMP_TO_EDGE, Mesh, PIXELFORMAT_RGBA8, SEMANTIC_POSITION, SEMANTIC_TEXCOORD0, ShaderMaterial, Texture, type Entity, type MeshInstance, type StandardMaterial } from 'playcanvas';
 import { ACTIONS, LANE_OF, SIZES, cueOf, type Action, type Cue, type Row } from './duel.ts';
-import { BENT, app, color, wave, fade, lit, node, own, ribbon, shapes, show, type Scene } from './engine.ts';
+import { BENT, app, color, glowLook, lamps, wave, fade, lit, node, own, ribbon, shapes, show, type Scene } from './engine.ts';
 import { bursts } from './kit.ts';
 import { impacts } from './impact.ts';
 
@@ -103,12 +103,16 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
   const face = card(), cube = tile(), block = shapes.box(1, 1, 1);
   const paint = (hex: string, glow = 0.55) => lit(hex, { emissive: hex, glow, fog: false }), keyPaint = (hex: string) => lit(hex, { emissive: hex, glow: 0.3, fog: false });
   const ink = { white: lit('#fffdf5', { emissive: '#6d6a80', glow: 0.5, fog: false }), black: lit('#1b1530', { emissive: '#0c0818', glow: 1, fog: false }), done: paint(DONE, 0.8), wrong: paint(WRONG), hot: paint('#ffffff', 1.1), case: lit('#2a1c57', { emissive: '#1a1040', glow: 0.7, fog: false }), felt: paint('#34d399', 1.1) };
+  const ball = shapes.sphere(0.24, 12), bulb = paint('#ffd08a', 1.5), haloLook = glowLook('#ffb45e', 1.1);
   const asks: Record<string, StandardMaterial> = Object.fromEntries([...new Set(Object.values(ASK))].map((hex) => [hex, paint(hex)]));
   const keyAsks: Record<string, StandardMaterial> = Object.fromEntries([...new Set(Object.values(ASK))].map((hex) => [hex, keyPaint(hex)]));
   // The notes are drawn last, over carts and runner alike: what to play is never hidden. (`drawBucket`: higher is drawn earlier.)
   const onTop = (m: StandardMaterial) => { m.blendType = BLEND_NORMAL; m.opacity = 0.999; m.depthTest = false; m.depthWrite = false; m.update(); return m; }, hot = onTop(paint('#ffffff', 1.1)), noteDone = onTop(paint(DONE, 0.8));
   Object.values(asks).forEach(onTop); looks(road).drawBucket = 200;
   for (const m of [hot, noteDone, ...Object.values(ink), ...Object.values(asks), ...Object.values(keyAsks)]) node(root, cube, m, [0, -30, 0]); // each is drawn once before "Go"
+
+  // Street lamps down the strip between the two roads, two beats apart: each passes the runners on a beat, and they swell with it.
+  const row = Array.from({ length: 6 }, () => { const e = node(scene.root); node(e, block, ink.case, [0, 0.75, 0]).setLocalScale(0.12, 1.5, 0.12); node(e, block, ink.case, [0, 0.1, 0]).setLocalScale(0.5, 0.2, 0.5); node(e, ball, bulb, [0, 1.65, 0]); return { e, halo: node(e, shapes.quad(2, 2), haloLook, [0, 1.65, 0.1]) }; });
 
   // ---- the piano ----
   const board = node(root, undefined, undefined, [0, KEYS_Y, KEYS_Z]); board.setLocalEulerAngles(TILT, 0, 0);
@@ -186,6 +190,9 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
       state.t += dt;
       // The bars on the road are the beats: each reaches the keys as its beat sounds, with the notes riding on them. The rim breathes in time.
       const phase = band.at - Math.floor(band.at), pulse = (1 - phase) ** 3, metres = speed * band.beat; glassLook.setParameter('uBeat', metres); glassLook.setParameter('uDrive', KEYS_Z - 0.35 + phase * metres);
+      const gap = metres * 2, near = (band.at / 2 - Math.floor(band.at / 2)) * gap, now0 = coming[0];
+      row.forEach(({ e, halo }, i) => { e.setLocalPosition(0, 0, near - i * gap); show(e, near - i * gap < 5.5); const s = 1.9 + pulse * 0.7; halo.setLocalScale(s, s, 1); });
+      lamps(1, near, gap, 0.85 + pulse * 0.45, now0 && ready ? (now0.row.done ? DONE : ASK[now0.row.action]) : '#34d399', o.x);
       const first = coming[0]; if (first) lay(first.row.key, first.row.size);
       const down = new Set([...held].map((n) => keyFor(n)).filter((k) => !!k)), want = new Map<Key, { hex: string; heat: number; done: boolean }>();
       // A row keeps its train as it moves up from "next" to "now".
@@ -201,6 +208,9 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
           const r = rings.sort((a, b) => b.t - a.t)[0]; r.t = 0; r.e.setLocalPosition(runner.x, 0.09, 0); } }
         const heat = isNow ? smooth(1 - Math.abs(due) / 0.45) : 0, late = due < 0, beat = late && isNow ? 0.5 + 0.5 * Math.sin(state.t * 22) : 0;
         let mx = 0, top = 0, zz = 0;
+        // Where each note is across the road: from the gap, side by side, to its own key, and never overlapping on the way.
+        const places = hand.map((note, i) => { const key = keyFor(note), mine = due + (o.skill === 1 ? (1 - i) * -APART : 0), z = Math.min(KEYS_Z - 0.35, KEYS_Z - 0.35 - mine * speed), far = Math.max(1, (9 - z) / FOLD), w = key ? Math.min(1.25, key.w * (key.black ? 1.5 : 0.94)) : 1, kx = key?.x ?? 0; return { x: kx + (gap + (i - (n - 1) / 2) * w * 1.06 * far - kx) * smooth((-z - 13) / 22), wide: w * far }; });
+        if (o.skill !== 1) { const mid = places.reduce((a, q) => a + q.x, 0) / n, order = [...places].sort((a, b) => a.x - b.x); for (let i = 1; i < n; i++) order[i].x = Math.max(order[i].x, order[i - 1].x + (order[i].wide + order[i - 1].wide) * 0.54); const off = due < 0.35 ? 0 : order.reduce((a, q) => a + q.x, 0) / n - mid; for (const q of order) q.x -= off; }
         t.cubes.forEach((q, i) => {
           const key = hand[i] === undefined ? undefined : keyFor(hand[i]); show(q.beam.entity, !!key && isNow);
           if (!key) { show(q.e, false); return; }
@@ -208,8 +218,8 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
           if (o.skill === 1 && isNow && pressed && i === 0) t.first = state.t;
           const good = t.hit >= 0 || (isNow && pressed && mine < 2) || (o.skill === 1 && i === 0 && t.first >= 0 && state.t - t.first < 2);
           if (isNow) want.set(key, { hex, heat: smooth(1 - Math.abs(mine) / 0.45), done: t.hit >= 0 });
-          const z = Math.min(KEYS_Z - 0.35, KEYS_Z - 0.35 - mine * speed), far = Math.max(1, (9 - z) / FOLD), w = Math.min(1.25, key.w * (key.black ? 1.25 : 0.94)), h = Math.max(w, Math.min(1.05, w * 1.35)), spread = smooth((-z - 13) / 22);
-          const x = key.x + (gap + (i - (n - 1) / 2) * w * 1.06 * far - key.x) * spread, y = 0.1 + (h / 2) * far + smooth((z + 5) / 5) * KEYS_Y * 1.1 + (mine < 0 && isNow ? Math.abs(Math.sin(state.t * 9)) * 0.14 : 0);
+          const z = Math.min(KEYS_Z - 0.35, KEYS_Z - 0.35 - mine * speed), far = Math.max(1, (9 - z) / FOLD), w = Math.min(1.25, key.w * (key.black ? 1.5 : 0.94)), h = Math.max(w, Math.min(1.05, w * 1.35));
+          const x = places[i].x, y = 0.1 + (h / 2) * far + smooth((z + 5) / 5) * KEYS_Y * 1.1 + (mine < 0 && isNow ? Math.abs(Math.sin(state.t * 9)) * 0.14 : 0);
           if (t.hit >= 0) { // played: the notes break, there and then, and the runner goes
             if (t.hit === dt) { const f = t.from[i], big = Math.min(1.5, Math.max(1, (9 - f[2]) / FOLD)); bang.shatter(o.x + f[0], f[1], f[2], hex, 9, w * 0.62 * big, 0.9); bang.sparks(o.x + f[0], f[1], f[2], hex, 12, 0.9); }
             show(q.e, false);
@@ -252,8 +262,10 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
       for (const e of parts) {
         const at = e.getPosition().clone(), side = kind === 'crates' ? Math.sign(at.x - x) || 1 : Math.random() < 0.5 ? -1 : 1, inward = side * x < 0;
         bang.knock(e, kind === 'crates' ? side * (inward ? 4.5 : 9) : side * 1.5, kind === 'crates' ? (inward ? 11 : 8) : kind === 'beam' ? 10 : 8.5, kind === 'crates' ? -7 : -15);
-        if (kind === 'crates') { bang.shatter(at.x - side * 0.6, 1.3, z, hex, 7, 0.5, 1); bang.sparks(at.x - side * 0.7, 1.2, z + 1, '#ffd9a0', 12); }
-        else { for (const k of [-1, 0, 1]) bang.shatter(x + k * 1.5, kind === 'beam' ? 2.4 : 0.6, z, k ? '#f8fafc' : hex, 4, 0.42, 0.9); bang.sparks(x, kind === 'beam' ? 2.4 : 0.6, z, '#ffd9a0', 20); }
+        if (kind === 'crates') { // planks off the body, strips of awning, and the fruit
+          bang.shatter(at.x - side * 0.6, 1.0, z, hex, 5, 0.6, 1, 1); bang.shatter(at.x - side * 0.4, 2.8, z, '#f8fafc', 2, 0.7, 0.8, 2); bang.shatter(at.x - side * 0.4, 2.8, z, '#ef4444', 2, 0.7, 0.8, 2);
+          for (const f of ['#ef4444', '#f97316', '#facc15', '#84cc16']) bang.shatter(at.x - side * 0.5, 1.8, z, f, 2, 0.34, 1); bang.sparks(at.x - side * 0.7, 1.2, z + 1, '#ffd9a0', 12); }
+        else { for (const k of [-1, 0, 1]) bang.shatter(x + k * 1.5, kind === 'beam' ? 2.4 : 0.6, z, k ? '#f8fafc' : hex, 4, 0.5, 0.9, 1); bang.sparks(x, kind === 'beam' ? 2.4 : 0.6, z, '#ffd9a0', 20); }
       }
     },
     // What the runner with the body should do next (undefined: nothing near), and whether they are doing it.

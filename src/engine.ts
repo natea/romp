@@ -36,6 +36,7 @@ export const app = new AppBase(canvas);
   Object.assign(window, { __pc: app }); // DevTools handle, like __romp
 }
 
+const colors = new Map<string, Color>();
 // ---- the bend: the world curves away ahead of you ---------------------------------------------------------------------
 // Every vertex is pushed sideways and up or down by the square of how far ahead of the runner it is, so the road ahead
 // sweeps left and right and rolls over crests, things come over the horizon instead of popping in, and it costs nothing:
@@ -64,17 +65,32 @@ part(0, 0);
 // ---- a wave of light over the whole world ----------------------------------------------------------------------------
 // A ring of colour that rolls out from a point on the ground over everything lit: road, houses, trees. Off (no cost but one
 // test) until a game sets it going. x, z: where from; r: how far it has got; power: 0 = off.
-const WAVE = 'uniform vec4 uWave; uniform vec3 uWaveTint;';
+// …and a street lit by its own lamps (`lamps`): everything that takes the haze goes dark blue, then gets back warm pools from a row
+// of lamps down the middle (every `gap` metres, the nearest at `z`), a spot on each runner at x = ±`track`, and the colour of the
+// glowing road on the right. Things without fog (signs, notes, keys) keep their own light. amount 0 = off.
+const WAVE = 'uniform vec4 uWave; uniform vec3 uWaveTint; uniform vec4 uLamps; uniform vec4 uGlowRoad; uniform vec2 uLampBend;';
 {
   const chunks = ShaderChunks.get(device, SHADERLANGUAGE_GLSL);
   chunks.set('litUserDeclarationPS', WAVE);
   chunks.set('litUserMainEndPS', `#if !defined(PICK_PASS) && !defined(PREPASS_PASS) && !defined(SHADOW_PASS)
+    #if (FOG != NONE)
+    if (uLamps.x > 0.0) {
+      float away = max(0.0, -vPositionW.z - 1.0); vec3 at = vec3(vPositionW.x - uLampBend.x * away * away, vPositionW.y - uLampBend.y * away * away, vPositionW.z);
+      float dz = mod(at.z - uLamps.y + uLamps.z * 0.5, uLamps.z) - uLamps.z * 0.5, dy = at.y - 1.6, side = abs(at.x) - uGlowRoad.w, over = abs(at.x - uGlowRoad.w) - 2.8;
+      float pool = exp(-at.x * at.x * 0.03 - dz * dz * 0.045 - dy * dy * 0.03), spot = exp(-side * side * 0.16 - at.z * at.z * 0.07), road = exp(-max(over, 0.0) * 0.5 - max(at.y, 0.0) * 0.22) * smoothstep(7.0, 1.0, at.z);
+      vec3 light = vec3(0.17, 0.17, 0.36) + vec3(1.5, 0.82, 0.34) * pool * uLamps.w + vec3(1.0, 0.95, 0.9) * spot * 0.95 + uGlowRoad.rgb * road * 0.9;
+      gl_FragColor.rgb *= mix(vec3(1.0), pow(mix(light, vec3(0.42, 0.30, 0.55), smoothstep(35.0, 95.0, away)), vec3(0.4545)), uLamps.x);
+      gl_FragColor.rgb += vec3(0.50, 0.27, 0.07) * pool * pool * uLamps.w * uLamps.x * (0.35 + gl_FragColor.g) * gl_FragColor.a; // grey stone would hide the warmth: add some
+    }
+    #endif
     if (uWave.w > 0.0) { float d = length(vPositionW.xz - uWave.xy) - uWave.z; gl_FragColor.rgb += uWaveTint * uWave.w * (exp(-abs(d) * 0.45) + 0.4 * smoothstep(-22.0, 0.0, d) * step(d, 0.0)) * (0.10 + gl_FragColor.rgb * 1.1) * gl_FragColor.a; }
   #endif`);
 }
 const waveAt = device.scope.resolve('uWave'), waveTint = device.scope.resolve('uWaveTint'), waveNow = new Float32Array(4), tintNow = new Float32Array(3);
 export const wave = (x: number, z: number, r: number, power: number, hex = '#ffffff') => { waveNow.set([x, z, r, power]); const c = new Color().fromString(hex); tintNow.set([c.r, c.g, c.b]); waveAt.setValue(waveNow); waveTint.setValue(tintNow); };
 wave(0, 0, 0, 0);
+const lampsAt = device.scope.resolve('uLamps'), roadAt = device.scope.resolve('uGlowRoad'), lampBend = device.scope.resolve('uLampBend'), lampsNow = new Float32Array(4), roadNow = new Float32Array(4);
+export const lamps = (amount: number, z = 0, gap = 15, power = 1, hex = '#000000', track = 4.2) => { lampsNow.set([amount, z, gap, power]); const c = colors.get(hex) ?? color(hex); roadNow.set([c.r ** 2.2, c.g ** 2.2, c.b ** 2.2, track]); lampsAt.setValue(lampsNow); roadAt.setValue(roadNow); lampBend.setValue(bendNow); };
 
 // Quality steps down by itself, once, for the rest of the session: if the frame rate sags, drop to 1x resolution and
 // lose the bloom. Responsiveness beats gloss — and a device that could not hold it in one game will not in the next.
@@ -83,7 +99,7 @@ const pixelRatio = () => (device.maxPixelRatio = pace.lean ? 1 : Math.min(window
 pixelRatio();
 
 // ---- colour ---------------------------------------------------------------------------------------------------------
-const colors = new Map<string, Color>(), linears = new Map<string, Float32Array>();
+const linears = new Map<string, Float32Array>();
 export const color = (hex: string) => colors.get(hex) ?? (colors.set(hex, new Color().fromString(hex)), colors.get(hex)!);
 // Uniforms set straight on a mesh instance skip the material's own sRGB→linear step, so do it here (cached per colour).
 const linear = (hex: string) => {
@@ -591,7 +607,7 @@ export function sky(scene: Scene, night: boolean, horizon: number, view: View, d
     vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec2 vUv;
       void main(void) { vUv = vertex_position.xy + 0.5; gl_Position = matrix_viewProjection * matrix_model * vec4(vertex_position, 1.0); }`,
     fragmentGLSL: `#include "gammaPS"
-      varying vec2 vUv; uniform float uTime; uniform float uDrive;
+      varying vec2 vUv; uniform float uTime; uniform float uDrive; uniform vec4 uLamps;
       float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 q) { vec2 i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
       float fbm(vec2 q) { return noise(q) * 0.5 + noise(q * 2.0 + 3.1) * 0.3 + noise(q * 4.0 + 1.7) * 0.2; }
@@ -600,11 +616,12 @@ export function sky(scene: Scene, night: boolean, horizon: number, view: View, d
         ${night ? `c = mix(vec3(0.16, 0.10, 0.36), vec3(0.02, 0.02, 0.09), pow(up, 0.6));
         vec2 sg = vUv * vec2(220.0, 124.0); c += step(0.992, hash(floor(sg))) * smoothstep(0.5, 0.1, length(fract(sg) - 0.5)) * (0.6 + 0.4 * sin(t * 2.0 + hash(floor(sg)) * 50.0)) * smoothstep(0.05, 0.4, up);
         vec2 mo = vec2(x - 1.35, vUv.y - 0.86); c += vec3(1.0, 0.97, 0.85) * (smoothstep(0.052, 0.046, length(mo)) + 0.10 / (1.0 + 300.0 * dot(mo, mo)));
+        vec3 city = vec3(0.85, 0.25, 0.6) * 0.22 * exp(-up * 9.0); c += city * uLamps.x * 1.6; // lit by lamps: the towers stand dark against the glow
         for (int i = 0; i < 2; i++) { float k = float(i), sx = x * (7.0 + k * 5.0) + uDrive * (0.004 + k * 0.004) + k * 3.3, id = floor(sx), top = h + (0.05 + 0.13 * hash(vec2(id, k))) * (1.0 - k * 0.35);
-          float body = step(vUv.y, top) * step(0.08, fract(sx)) * step(h - 0.02, vUv.y); vec2 wq = vec2(fract(sx) * 5.0, (vUv.y - h) * 90.0);
-          float lit = step(0.55, hash(floor(wq) + id * 7.0)) * step(0.25, fract(wq.x)) * step(0.3, fract(wq.y));
-          c = mix(c, mix(vec3(0.05, 0.04, 0.14), vec3(0.09, 0.07, 0.22), k) + vec3(1.0, 0.8, 0.4) * lit * 0.55, body); }
-        c += vec3(0.85, 0.25, 0.6) * 0.22 * exp(-up * 9.0);` : `c = mix(vec3(${P.low}), vec3(${P.high}), pow(up, 0.7));
+          float body = step(vUv.y, top) * step(0.08, fract(sx)) * step(h - 0.02 - 0.2 * uLamps.x, vUv.y); vec2 wq = vec2(fract(sx) * 5.0, (vUv.y - h) * 90.0);
+          float lit = step(0.55, hash(floor(wq) + id * 7.0)) * step(0.25, fract(wq.x)) * step(0.3, fract(wq.y)) * step(h - 0.02, vUv.y);
+          c = mix(c, mix(vec3(0.05, 0.04, 0.14), vec3(0.09, 0.07, 0.22), k) + vec3(1.0, 0.8, 0.4) * lit * mix(0.55, 0.3 * step(0.35, hash(floor(wq) * 1.7 + id)), uLamps.x), body); }
+        c += city * (1.0 - uLamps.x);` : `c = mix(vec3(${P.low}), vec3(${P.high}), pow(up, 0.7));
         vec2 sn = vec2(x, vUv.y) - vec2(${P.sunAt}); c += vec3(${P.sun}) * (smoothstep(0.06, 0.052, length(sn)) + 0.18 / (1.0 + 60.0 * dot(sn, sn)));
         float cl = smoothstep(0.50, 0.78, fbm(vec2(x * 2.2 + t * 0.012 + uDrive * 0.0006, vUv.y * 7.0))) * smoothstep(0.08, 0.35, up) * (1.0 - smoothstep(0.75, 1.0, up)); c = mix(c, vec3(${P.cloud}), cl * 0.9);
         float far = h + 0.030 + 0.028 * sin(x * 4.0 + uDrive * 0.002 + 1.0) + 0.014 * sin(x * 11.0 + uDrive * 0.004), nearH = h + 0.008 + 0.022 * sin(x * 2.6 + uDrive * 0.004 + 4.0) + 0.008 * sin(x * 17.0);
@@ -761,7 +778,7 @@ export function begin(view?: View): Scene {
   root.addChild(sun);
   app.scene.ambientLight = new Color(0.45, 0.45, 0.45);
   app.scene.fog.type = FOG_NONE;
-  bend(0, 0); part(0, 0); wave(0, 0, 0, 0);
+  bend(0, 0); part(0, 0); wave(0, 0, 0, 0); lamps(0);
   app.root.addChild(root);
   const cleanups: (() => void)[] = [];
   live = { root, t: 0, warm: 0, hidden: [], cleanups };
@@ -803,7 +820,7 @@ export function end() {
   owned = [];
   live = null;
   app.scene.fog.type = FOG_NONE;
-  bend(0, 0); part(0, 0); wave(0, 0, 0, 0);
+  bend(0, 0); part(0, 0); wave(0, 0, 0, 0); lamps(0);
   app.autoRender = false;
   canvas.style.visibility = '';
 }

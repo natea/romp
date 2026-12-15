@@ -152,7 +152,7 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       R.slide += ((R.now === 'crouch' ? 1 : 0) - R.slide) * Math.min(1, dt * 22);
       if (R.now === 'crouch' && pl.present && t >= 0 && Math.random() < dt * 30) bursts.burst(at(p) + (Math.random() - 0.5) * 0.6, 0.05, 0.6, '#e7e5e4', 2, 2.5);
       R.turn.setLocalEulerAngles(-easeFlip(R.flip) * 360 + R.bob * (8 + 8 * pace) - R.slide * 42, 0, R.bob * Math.sin(stride * Math.PI) * 5); // about the middle of the body, not the feet
-      R.turn.setLocalPosition(0, TALL / 2 + R.bob * Math.abs(Math.sin(stride * Math.PI)) * 0.1, 0);
+      R.turn.setLocalPosition(0, TALL / 2 + Math.sin(R.twirl * Math.PI) * 0.55 + R.bob * Math.abs(Math.sin(stride * Math.PI)) * 0.1, 0);
       R.twirl = Math.max(0, R.twirl - dt * 2.3);
       R.holder.setLocalEulerAngles(-R.knock * 35, easeFlip(1 - R.twirl) * 360 + FACE[n === 1 ? 0 : 1] + Math.max(-25, Math.min(25, -vx * 2.2)), (bank + wobble) * DEG);
       show(R.bubble, shield);
@@ -199,11 +199,12 @@ export async function cast(scene: Scene, hud: Hud, o: { n: number; lane: number;
       else for (const l of lanes) bursts.burst(x + l * lane - Math.sign(l - runners[p].x / lane || 1) * lane * 0.45, 1.4, 0.4, '#ffffff', 8, 3.5, 1.7);
       hitSound('phaseJump', combo, 0.35);
       const word = combo >= 10 ? 'Unstoppable!' : combo >= 6 ? 'Awesome!' : combo >= 3 ? 'Great!' : 'Nice!';
-      if (combo % 5) hud.pop(at(p), TALL + 1.7, combo >= 3 ? `${word} ×${combo}` : word, '#fde047', 0, (n === 1 ? 1.7 : 1.35) + Math.min(0.7, combo * 0.08));
+      const aside = n === 1 ? at(p) : trackX(p) - 1.2; // two runners: praise stays on its own side, clear of the other's cues
+      if (combo % 5) hud.pop(aside, TALL + 1.7, combo >= 3 ? `${word} ×${combo}` : word, '#fde047', 0, (n === 1 ? 1.7 : 1.35) + Math.min(0.7, combo * 0.08));
       puff(at(p), 1.2, 0, PLAYER_COLORS[p], 14 + Math.min(20, combo * 2), 8, 2); puff(at(p), 1.2, 0, '#fde047', 14, 9, 1.6); puff(at(p), 0.2, 0.2, '#ffffff', 10, 5);
       runners[p].flash = 1; runners[p].pulse = 1; runners[p].boom = 1; kick = Math.min(1, 0.6 + combo * 0.05);
       // Every fifth in a row is a moment: a banner across the stage, a gold flash, a fanfare, a fountain of gold.
-      if (combo % 5 === 0) { hud.pop(at(p), TALL + 1.9, `${combo} in a row!`, '#fde047', 0, n === 1 ? 2.8 : 2); hud.flash('#fde047'); sfx('powerUp', { vol: 0.7 }); for (let k = 0; k < 3; k++) bursts.burst(at(p) + (k - 1) * 0.6, 1.6, 0, '#fde047', 16, 9); }
+      if (combo % 5 === 0) { hud.pop(aside, TALL + 1.9, `${combo} in a row!`, '#fde047', 0, n === 1 ? 2.8 : 2); hud.flash('#fde047'); sfx('powerUp', { vol: 0.7 }); for (let k = 0; k < 3; k++) bursts.burst(at(p) + (k - 1) * 0.6, 1.6, 0, '#fde047', 16, 9); }
     },
     saved(p: number) { sfx('impactGlass_heavy'); bursts.burst(at(p), 1.2, 0, '#f472b6', 40, 10); },
     crash(p: number, kind: Hit) {

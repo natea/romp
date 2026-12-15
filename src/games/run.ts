@@ -101,7 +101,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
     hud.p('h', 1, !midi.name ? 'Plug in your piano' : '');
   };
   // Knocked out of the way, once: the thing itself flies off, and the empty place it stood in is still judged.
-  const knock = (p: number, th: Thing) => { if (!th.obj.enabled) return; th.obj.enabled = false; road!.knock(th.kind as 'barrels' | 'beam' | 'crates', th.parts, trackX(p) + runners[p].x, th.z, th.kind === 'crates' ? '#f97316' : th.kind === 'beam' ? '#facc15' : '#e11d48'); };
+  const knock = (p: number, th: Thing) => { if (!th.obj.enabled) return; th.obj.enabled = false; road!.knock(th.kind as 'barrels' | 'beam' | 'crates', th.parts, trackX(p) + runners[p].x, th.z, th.kind === 'crates' ? '#b7793a' : th.kind === 'beam' ? '#facc15' : '#e11d48'); };
   // A row has reached runner `p`. True if that settles it; false if it was hit and the usual crash follows.
   const judged = (p: number, th: Thing) => {
     const right = th.cleared;

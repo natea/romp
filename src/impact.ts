@@ -17,7 +17,8 @@ const chunkLook = () => {
   const m = new ShaderMaterial({ uniqueName: 'romp-chunk', attributes: { vertex_position: SEMANTIC_POSITION, vertex_normal: SEMANTIC_NORMAL, aPlace: SEMANTIC_ATTR12, aTurn: SEMANTIC_ATTR13, aColor: SEMANTIC_ATTR14 },
     vertexGLSL: `attribute vec3 vertex_position; attribute vec3 vertex_normal; attribute vec4 aPlace; attribute vec4 aTurn; attribute vec4 aColor; uniform mat4 matrix_viewProjection; varying vec3 vN; varying vec3 vAt; varying vec4 vColor; ${BENT}
       vec3 turned(vec3 v) { float c = cos(aTurn.w), s = sin(aTurn.w); return v * c + cross(aTurn.xyz, v) * s + aTurn.xyz * dot(aTurn.xyz, v) * (1.0 - c); }
-      void main(void) { vN = turned(vertex_normal); vAt = vertex_position * 2.0; vColor = aColor; gl_Position = matrix_viewProjection * vec4(bent(turned(vertex_position) * aPlace.w + aPlace.xyz), 1.0); }`,
+      void main(void) { vN = turned(vertex_normal); vAt = vertex_position * 2.0; vColor = aColor; float kind = floor(aColor.w * 0.5); vColor.a = aColor.w - kind * 2.0; vec3 form = kind < 0.5 ? vec3(1.0) : kind < 1.5 ? vec3(2.3, 0.22, 0.5) : vec3(1.5, 0.12, 1.2); // a block, a plank, a sheet
+        gl_Position = matrix_viewProjection * vec4(bent(turned(vertex_position * form) * aPlace.w + aPlace.xyz), 1.0); }`,
     fragmentGLSL: `#include "gammaPS"
       varying vec3 vN; varying vec3 vAt; varying vec4 vColor;
       void main(void) { vec3 a = abs(vAt); float mid = a.x + a.y + a.z - max(a.x, max(a.y, a.z)) - min(a.x, min(a.y, a.z)), rim = smoothstep(0.66, 0.9, mid), light = 0.45 + 0.65 * max(0.0, dot(normalize(vN), normalize(vec3(-0.3, 0.85, 0.5))));
@@ -39,15 +40,15 @@ const CHUNKS = 150, STREAKS = 170;
 type Loose = { e: Entity; t: number; vx: number; vy: number; vz: number; rx: number; ry: number; rz: number };
 export function impacts(parent: GraphNode) {
   const chunks = many(parent, shapes.box(1, 1, 1), CHUNKS, chunkLook()), streaks = many(parent, shapes.quad(2, 2), STREAKS, streakLook());
-  const C = Array.from({ length: CHUNKS }, () => ({ life: 0, age: 0, s: 0, x: 0, y: -50, z: 0, vx: 0, vy: 0, vz: 0, turn: 0, spin: 0 })), S = Array.from({ length: STREAKS }, () => ({ life: 0, full: 1, x: 0, y: -50, z: 0, vx: 0, vy: 0, vz: 0 }));
+  const C = Array.from({ length: CHUNKS }, () => ({ life: 0, age: 0, kind: 0, s: 0, x: 0, y: -50, z: 0, vx: 0, vy: 0, vz: 0, turn: 0, spin: 0 })), S = Array.from({ length: STREAKS }, () => ({ life: 0, full: 1, x: 0, y: -50, z: 0, vx: 0, vy: 0, vz: 0 }));
   let c = 0, s = 0; const loose: Loose[] = [], r = (a: number, b: number) => a + Math.random() * (b - a);
   return {
     // Broken blocks: up and out, tumbling, bouncing once or twice on the road, carried back past the camera by the running.
-    shatter(x: number, y: number, z: number, hex: string, count: number, size: number, power = 1) {
+    shatter(x: number, y: number, z: number, hex: string, count: number, size: number, power = 1, kind = 0) { // kind: 0 blocks, 1 planks, 2 sheets
       const rgb = linear(hex);
       for (let k = 0; k < count; k++) {
         const i = (c = (c + 1) % CHUNKS), o = i * 12, a = Math.random() * Math.PI * 2, ax = r(-1, 1), ay = r(-1, 1), az = r(-1, 1), l = Math.hypot(ax, ay, az) || 1;
-        Object.assign(C[i], { life: r(0.8, 1.25), age: 0, s: size * r(0.45, 1), x: x + r(-0.5, 0.5) * size, y: y + r(-0.4, 0.6) * size, z, vx: Math.cos(a) * r(1.5, 5.5) * power, vy: r(3.5, 9) * power, vz: r(-22, -9), turn: r(0, 6), spin: r(6, 16) });
+        Object.assign(C[i], { life: r(0.8, 1.25), age: 0, kind, s: size * r(0.45, 1), x: x + r(-0.5, 0.5) * size, y: y + r(-0.4, 0.6) * size, z, vx: Math.cos(a) * r(1.5, 5.5) * power, vy: r(3.5, 9) * power, vz: r(-22, -9), turn: r(0, 6), spin: r(6, 16) });
         chunks.data.set([ax / l, ay / l, az / l], o + 4); chunks.data.set(rgb, o + 8);
       }
     },
@@ -63,7 +64,7 @@ export function impacts(parent: GraphNode) {
     update(dt: number, speed: number) {
       C.forEach((q, i) => {
         const o = i * 12; if (q.life > 0) { q.life -= dt; q.age += dt; q.vy -= 22 * dt; q.vz += (speed - q.vz) * Math.min(1, dt * 2.2); q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt; q.turn += q.spin * dt; if (q.y < q.s * 0.4 && q.vy < 0) { q.y = q.s * 0.4; q.vy *= -0.45; q.vx *= 0.7; q.spin *= 0.6; } }
-        chunks.data[o] = q.x; chunks.data[o + 1] = q.y; chunks.data[o + 2] = q.z; chunks.data[o + 3] = q.s * Math.max(0, Math.min(1, q.life * 4)); chunks.data[o + 7] = q.turn; chunks.data[o + 11] = Math.max(0.25, 1 - q.age);
+        chunks.data[o] = q.x; chunks.data[o + 1] = q.y; chunks.data[o + 2] = q.z; chunks.data[o + 3] = q.s * Math.max(0, Math.min(1, q.life * 4)); chunks.data[o + 7] = q.turn; chunks.data[o + 11] = q.kind * 2 + Math.max(q.kind ? 0.05 : 0.25, (q.kind ? 0.5 : 1) - q.age);
       });
       S.forEach((q, i) => {
         const o = i * 12, d = streaks.data; if (q.life > 0) { q.life -= dt; q.vy -= 14 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt; }
