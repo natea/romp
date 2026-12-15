@@ -168,7 +168,7 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
   });
   const rings = Array.from({ length: 2 }, () => { const e = node(root, shapes.ring(0.82, 1, 40), paint('#ffffff', 1)); (looks(e).material as StandardMaterial).opacity = 0.99; (looks(e).material as StandardMaterial).blendType = BLEND_ADDITIVEALPHA; looks(e).material.update(); e.setLocalEulerAngles(-90, 0, 0); return { e, t: 9 }; });
   const state = { t: 0, lit: 0, open: 0, sizes: SIZES.length, kick: 0, flash: 0 };
-  // Light that shoots up from a struck key, and fades.
+  // Light that runs from a struck key up the road, under the runner, and fades: the note goes where the runner goes.
   const pillars = Array.from({ length: 6 }, () => { const e = node(root, block, paint(DONE, 1)); const m = looks(e).material as StandardMaterial; m.opacity = 0.99; m.blendType = BLEND_ADDITIVEALPHA; m.update(); show(e, false); return { e, t: 9, w: 1 }; });
 
   lay(o.key, 0);
@@ -224,7 +224,7 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
       if (first && lane !== undefined) { glassLook.setParameter('uOpen', lane); glassLook.setParameter('uTint', rgb3(first.row.done ? DONE : ASK[first.row.action])); }
       state.kick = Math.max(0, state.kick - dt * 5); state.flash = Math.max(0, state.flash - dt * 3);
       glassLook.setParameter('uLit', state.lit * (first?.row.done ? 1.5 : 1) + state.flash * 0.8); glassLook.setParameter('uEdge', edgeAt(state.flash));
-      for (const q of pillars) { q.t += dt; if (show(q.e, q.t < 0.4)) { const k = q.t / 0.4, tall = 0.6 + Math.sqrt(k) * 5; q.e.setLocalScale(q.w * (1 - k * 0.5), tall, 0.25); q.e.setLocalPosition(q.e.getLocalPosition().x, KEYS_Y + tall / 2, KEYS_Z); fade(q.e, 1 - k); } }
+      for (const q of pillars) { q.t += dt; if (show(q.e, q.t < 0.5)) { const k = q.t / 0.5, long = 1 + Math.sqrt(k) * 18, tail = k * k * 14; q.e.setLocalScale(q.w * (1 - k * 0.4), 0.03, long - tail); q.e.setLocalPosition(q.e.getLocalPosition().x, 0.075, KEYS_Z - 0.6 - tail - (long - tail) / 2); fade(q.e, 1 - k * k); } }
       for (const k of keys) {
         const w = want.get(k), on = down.has(k); k.down += ((on ? 1 : 0) - k.down) * Math.min(1, dt * 30); k.flash = Math.max(0, k.flash - dt * 4);
         const look = on ? (w || k.flash > 0 ? ink.done : ink.wrong) : w && !w.done ? (w.heat > 0.55 && Math.sin(state.t * 26) > 0 ? ink.hot : keyAsks[w.hex]) : k.black ? ink.black : ink.white;
@@ -241,7 +241,7 @@ export function highway(scene: Scene, o: { x: number; lane: number; skill: numbe
     hit(row: Row, x: number, grade = 'Good!') {
       const t = trains.find((q) => q.row === row); if (t) write3(t.sign, grades.get(grade) ?? grades.get('Good!')!);
       const cue = cueOf(o.skill, row.key, row.size, row.action);
-      for (const note of cue.hand) { const k = keyFor(note); if (k) { k.flash = 1; sparks.burst(o.x + k.x, KEYS_Y + 0.5, KEYS_Z, DONE, 10, 6); const q = pillars.sort((a, b) => b.t - a.t)[0]; q.t = 0; q.w = k.w * 0.8; q.e.setLocalPosition(k.x, KEYS_Y, KEYS_Z); } }
+      for (const note of cue.hand) { const k = keyFor(note); if (k) { k.flash = 1; sparks.burst(o.x + k.x, KEYS_Y + 0.5, KEYS_Z, DONE, 10, 6); const q = pillars.sort((a, b) => b.t - a.t)[0]; q.t = 0; q.w = Math.min(0.9, k.w * 0.55); q.e.setLocalPosition(k.x, 0.075, KEYS_Z); } }
       const r = rings.sort((a, b) => b.t - a.t)[0]; r.t = 0; r.e.setLocalPosition(x, 0.09, 0);
     },
     // How hard the camera should punch in right now (1 the moment the notes reach the runner, then 0).

@@ -46,7 +46,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
   // ---- Chord Duel ----
   const skill = duel?.skill ?? 0, way = course(duel?.level ?? 0, skill, duel?.roam), ear = earOf(skill), hands = puppet();
   const d = { scores: [0, 0], row: [0, 0], cleared: 0, faced: 0, next: 0, key: way.c.key, size: 0, steps: 0, time: 0, lead: -1 };
-  let dt0 = 0, cueNow = { action: 'home' as Action, due: 0, notes: [] as number[], apart: 0, done: false };
+  let dt0 = 0, kicked = 0, cueNow = { action: 'home' as Action, due: 0, notes: [] as number[], apart: 0, done: false };
   const cue = (action: Action, row: Pick<Row, 'key' | 'size'> = way.upcoming()[0] ?? d) => cueOf(skill, row.key, row.size, action);
   const stepName = () => (skill === 1 ? `${SIZES[d.size].toLowerCase()} in ${KEYS[d.key].home}` : `the key of ${KEYS[d.key].home}`);
   if (duel) cleanup(onNotes(() => ear.keys(ACTIONS.map((a) => cue(a).want), midi.held, performance.now())));
@@ -86,6 +86,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
       sfx('confirmation', { vol: 0.35 });
     } else if (played && played !== now.action && t > 0) hud.pop(trackX(1) + runners[1].x + 1.1, 1.5, 'Oops', '#ff8a80');
     const coming = things[1].filter((x) => x.row && !x.taken.length).sort((a, b) => b.z - a.z).map((x) => ({ row: x.row!, z: x.z }));
+    const k = road!.kick(); if (k > kicked) { const R = runners[1]; R.squash = 0.8; R.flash = 1; R.pulse = 1; R.boom = 1; } kicked = k; // the notes reach the runner: it squashes, glows, rings
     road!.update(dt0, coming, midi.held, speed, g.dist, { x: runners[1].x, y: Math.max(0, ghost.lift) * 2.4 }, t > -2.4 && midi.name !== '');
     cueNow = { action: now.action, due: left - LEAD[now.action], notes: cue(now.action).hand, apart: skill === 1 ? APART : 0, done: !!row.done };
     hud.p('h', 1, !midi.name ? 'Plug in your piano' : '');
@@ -97,7 +98,9 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
     if (!right) { d.row[p] = 0; return false; }
     const won = points(++d.row[p]);
     d.scores[p] += won;
-    hitSound('phaseJump', d.row[p], 0.3); hud.pop(trackX(p) + runners[p].x, 2.4, won > 10 ? `+${won} five in a row!` : `+${won}`, '#fde047');
+    // The runner gets the run's own reward (burst, flash, shock ring, word); the pianist's was the grade on the sign, and its
+    // runner answers when the notes reach it (see the landing below).
+    if (p) { hitSound('phaseJump', d.row[p], 0.3); hud.pop(trackX(p) + runners[p].x + 1.3, 1.6, `+${won}`, '#fde047'); } else crew.clear(p, d.row[p], th.kind as 'barrels' | 'beam' | 'crates', th.lanes);
     return true;
   };
 
