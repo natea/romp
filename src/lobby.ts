@@ -78,6 +78,37 @@ const ONCE: Clip[] = ['Jump', 'Sitting', 'Wave', 'ThumbsUp', 'Yes', 'Punch', 'St
 // The runners are the game's own two kids (the same models the Run game uses); the piano player is the robot.
 const KIDS = ['/assets/people/character-female-c.glb', '/assets/people/character-male-a.glb'];
 const KID: Record<Clip, string> = { Running: 'sprint', Jump: 'jump', Sitting: 'crouch', Dance: 'emote-yes', Wave: 'interact-right', ThumbsUp: 'emote-yes', Yes: 'emote-yes', Idle: 'idle', Punch: 'attack-melee-right', Standing: 'idle' };
+// The kit's kids have closed-eye arcs and a dot for a mouth: fine in a game seen from behind, blank on a poster.
+// So in the menus each wears a face that reads across a room: big open eyes with a catch-light, raised brows, an open
+// grin with teeth, rosy cheeks. Parented to the head bone, so it nods and bobs with every stride. (Head-local units.)
+const FACES = [{ y: 0.192, z: 0.215, apart: 0.1, mouth: 0.104, eye: 1, cheeks: 0.045 }, { y: 0.18, z: 0.178, apart: 0.098, mouth: 0.095, eye: 0.82, cheeks: 0.07 }];
+const disc = keep(() => shapes.cylinder(1, 1, 28)), bar = keep(() => shapes.box(1, 1, 1));
+const grin = new Mesh(device); { const p = [0, 0, 0], idx: number[] = []; for (let k = 0; k <= 16; k++) { const a = Math.PI + (k / 16) * Math.PI; p.push(Math.cos(a), Math.sin(a) * 0.9, 0); if (k) idx.push(0, k, k + 1); } grin.setPositions(p); grin.setNormals(p.map((_, i) => (i % 3 === 2 ? 1 : 0))); grin.setIndices(idx); grin.update(); }
+const faceLooks = { white: paint('#ffffff', 0.35, 0.6), ink: paint('#1b1145', 0, 0.9), spark: paint('#ffffff', 1.2, 0), lips: paint('#5a1236', 0.05, 0.6), tongue: paint('#ff6f91', 0.2, 0.5), blush: paint('#ff6f9a', 0.3, 0.2), brow: paint('#2a1a3a', 0, 0.4) };
+function face(entity: Entity, f: (typeof FACES)[number]) {
+  const head = entity.findByName('head') as Entity, root = new Entity('face'); head.addChild(root); root.setLocalPosition(0, 0, f.z);
+  const flat = (mesh: Mesh, look: StandardMaterial, x: number, y: number, z: number, sx: number, sy: number, turn = 0) => { // a disc stands up to face front; a bar is a thin slab
+    const e = put(root, mesh, look, x, y, z, false); if (mesh === disc) { e.setLocalEulerAngles(90, 0, 0); e.setLocalScale(sx, 0.004, sy); } else { e.setLocalEulerAngles(0, 0, turn); e.setLocalScale(sx, sy, 0.006); } return e;
+  };
+  for (const side of [-1, 1]) {
+    const x = side * f.apart;
+    flat(disc, faceLooks.white, x, f.y, 0.002, 0.048 * f.eye, 0.054 * f.eye);
+    flat(disc, faceLooks.ink, x + side * -0.006, f.y - 0.007, 0.006, 0.03 * f.eye, 0.034 * f.eye);
+    flat(disc, faceLooks.spark, x + side * -0.006 + 0.011, f.y + 0.007, 0.01, 0.011, 0.011);
+    flat(bar, faceLooks.brow, x, f.y + 0.072, 0.004, 0.066, 0.015, side * -14);
+    flat(disc, faceLooks.blush, side * (f.apart + f.cheeks), f.mouth + 0.018, 0.003, 0.028, 0.018);
+  }
+  const mouth = put(root, grin, faceLooks.lips, 0, f.mouth + 0.02, 0.006, false); mouth.setLocalScale(0.062, 0.062, 1);
+  flat(bar, faceLooks.white, 0, f.mouth + 0.012, 0.008, 0.09, 0.016);
+  flat(disc, faceLooks.tongue, 0, f.mouth - 0.022, 0.009, 0.03, 0.016);
+}
+const contact = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!, r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.fillStyle = '#000'; g.fillRect(0, 0, 64, 64); r.addColorStop(0, '#666'); r.addColorStop(0.5, '#2e2e2e'); r.addColorStop(1, '#000'); g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  const t = new Texture(device, { width: 64, height: 64, format: PIXELFORMAT_RGBA8, mipmaps: false, minFilter: FILTER_LINEAR, magFilter: FILTER_LINEAR }); t.setSource(c);
+  const m = new StandardMaterial(); m.useLighting = false; m.useSkybox = false; m.diffuse = new Color(0, 0, 0); m.emissive = new Color().fromString('#3b1f6e'); m.opacityMap = t; m.opacityMapChannel = 'r'; m.blendType = BLEND_NORMAL; m.depthWrite = false; m.update(); return m;
+})();
+const blobMesh = new Mesh(device); blobMesh.setPositions([-0.75, -0.75, 0, 0.75, -0.75, 0, 0.75, 0.75, 0, -0.75, 0.75, 0]); blobMesh.setNormals([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]); blobMesh.setUvs(0, [0, 0, 1, 0, 1, 1, 0, 1]); blobMesh.setIndices([0, 1, 2, 0, 2, 3]); blobMesh.update();
 async function actor(parent: Entity, hex: string, kid?: number) {
   const { entity, asset } = await instantiate(kid === undefined ? '/assets/robot.glb' : KIDS[kid % KIDS.length]), root = new Entity(), k = (kid === undefined ? 2.1 : 2.0) / (boundsOf(entity).halfExtents.y * 2);
   entity.setLocalScale(k, k, k);
@@ -88,12 +119,16 @@ async function actor(parent: Entity, hex: string, kid?: number) {
     mi.material = coats.get(was)!;
   }
   root.addChild(solid(entity)); parent.addChild(root);
+  if (kid !== undefined) face(entity, FACES[kid % FACES.length]);
   entity.addComponent('anim', { activate: true });
   const anim = entity.anim!, tracks = (asset.resource as ContainerResource & { animations: Asset[] }).animations.map((a) => a.resource as AnimTrack);
   const clips: Clip[] = ['Running', 'Dance', 'Idle', ...ONCE];
   anim.loadStateGraph({ layers: [{ name: 'base', states: [{ name: 'START' }, ...clips.map((name) => ({ name, speed: 1, loop: !ONCE.includes(name) }))], transitions: [{ from: 'START', to: 'Running', time: 0, priority: 0 }] }], parameters: {} });
   for (const name of clips) anim.assignAnimation(name, tracks.find((t) => t.name === (kid === undefined ? name : KID[name]))!);
-  if (kid !== undefined) { const ring = put(root, keep(() => shapes.ring(0.5, 0.72, 40)), paint(hex, 0.4), 0, 0.05, 0, false); ring.setLocalEulerAngles(-90, 0, 0); }
+  if (kid !== undefined) {
+    const blob = put(root, blobMesh, contact, 0, 0.03, 0, false); blob.setLocalEulerAngles(-90, 0, 0); // soft dark ground under the feet
+    const ring = put(root, keep(() => shapes.ring(0.5, 0.72, 40)), paint(hex, 0.4), 0, 0.05, 0, false); ring.setLocalEulerAngles(-90, 0, 0);
+  }
   let now: Clip = 'Running';
   return { root, act(clip: Clip, blend = 0.15, speed = 1) { anim.speed = speed; if (clip !== now) { anim.baseLayer?.transition(clip, blend); now = clip; } } };
 }
@@ -296,7 +331,7 @@ async function build() {
       // A sprint, all out. (Leaping barrels, seen from the front, read as floating.)
       band.forEach((a, i) => {
         const stride = (t * 2.9 + i * 0.5) % 1;
-        a.root.setLocalPosition(AT[i][0], Math.abs(Math.sin(stride * Math.PI)) * 0.06, AT[i][1]); a.root.setLocalEulerAngles(9, 20 + i * 6, Math.sin(t * 5.8 + i) * 2.5); a.act('Running', 0.1, 1.15);
+        a.root.enabled = i < 2; a.root.setLocalPosition(AT[i][0], Math.abs(Math.sin(stride * Math.PI)) * 0.06, AT[i][1]); a.root.setLocalEulerAngles(9, 20 + i * 6, Math.sin(t * 5.8 + i) * 2.5); a.act('Running', 0.1, 1.15);
         if (i < 2 && ((stride < 0.5) !== (((t - dt) * 2.9 + i * 0.5) % 1 < 0.5))) dust.burst(AT[i][0] + (stride < 0.5 ? 0.25 : -0.25), 0.05, AT[i][1] - 0.2, '#ffc9de', 3, 1.6);
       });
       garlands.forEach((g, i) => (g.enabled = mood.shot === 'title') && g.setLocalPosition(0.4, 0, (((i * 9 - t * SPEED) % 45) + 45) % 45 - 38));
