@@ -2,6 +2,7 @@
 // tracker reading and every frame of the game is timed against what the people in the footage actually did.
 //   node tools/gauntlet/people.mjs prep <clip> [variant]            → .gauntlet/refs/people/y4m/<clip>-<variant>.y4m
 //   node tools/gauntlet/people.mjs run <clip> [variant] [--secs 60] [--n 1|2] [--out DIR] [--url URL]
+//   node tools/gauntlet/people.mjs score <clip> [variant] --out DIR      → the same numbers again from a run's raw.json
 // Variants of the same footage, so the labels hold for all of them: clean · dim (a dark, noisy, smeared room) ·
 // near (too close: legs cut off at the knees) · away (the room is empty for 5 s in the middle, then they are back).
 // Every frame carries its own number in a 12-bit stamp in the top-left corner; the page reads it back from the <video>,
@@ -94,6 +95,7 @@ async function measure() {
   const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } }), p = await ctx.newPage(), errors = [];
   p.on('pageerror', (e) => errors.push(String(e))); p.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await p.addInitScript(rig);
+  if (opt('store')) await p.addInitScript((kv) => { for (const pair of kv.split(',')) { const [k, v] = pair.split('='); localStorage.setItem(k, v); } }, opt('store')); // e.g. --store romp.look=camera
   const now = () => p.evaluate(() => performance.now()), marks = {};
   await p.goto(`${url}/?probe`);
   await p.waitForSelector('button:has-text("Start")'); marks.startShown = await now();
@@ -108,7 +110,7 @@ async function measure() {
   await p.waitForFunction(() => window.__run, null, { timeout: 30000 }); marks.scene = await now();
   await p.waitForFunction(() => getComputedStyle(document.querySelector('.stage canvas')).visibility === 'visible', null, { timeout: 30000 }); marks.drawn = await now();
   await p.waitForTimeout(secs * 1000);
-  const data = await p.evaluate(() => window.__probe);
+  const data = await p.evaluate(() => { const v = document.querySelector('video'), t = v?.srcObject?.getVideoTracks()[0]; window.__probe.cam = { track: t?.readyState, muted: t?.muted, paused: v?.paused, ready: v?.readyState, time: v?.currentTime }; return window.__probe; });
   const [delegate, camera, model, boot] = await p.evaluate(() => [window.__romp.perf.delegate, window.__romp.track.camera, window.__romp.track.modelMs, window.__romp.track.boot]);
   await p.screenshot({ path: join(out, 'end.png') });
   writeFileSync(join(out, 'raw.json'), JSON.stringify({ marks, data }));
@@ -152,12 +154,17 @@ function score(L, n, marks, data, info) {
   pts.sort((a, b) => a[0] - b[0]);
   const at = (frame) => {
     let i = pts.findIndex(([f]) => f >= frame);
-    if (i < 0) i = pts.length - 1; if (i === 0) i = 1;
+    if (i < 0) return pts.at(-1)[1] + ((frame - pts.at(-1)[0]) * (pts.at(-1)[1] - pts[0][1])) / (pts.at(-1)[0] - pts[0][0]); // past the last reading: at the clip's own pace
+    if (i === 0) i = 1;
     const [f0, t0_] = pts[i - 1], [f1, t1_] = pts[i];
     return t0_ + ((frame - f0) * (t1_ - t0_)) / (f1 - f0 || 1);
   };
+  const frameAt = (t) => { let i = pts.findIndex(([, ti]) => ti >= t); if (i < 0) i = pts.length - 1; if (i === 0) i = 1; const [f0, a] = pts[i - 1], [f1, b] = pts[i]; return f0 + ((t - a) * (f1 - f0)) / (b - a || 1); };
   const slope = (pts.at(-1)[1] - pts[0][1]) / (pts.at(-1)[0] - pts[0][0]), fit = 1000 / slope; // frames per second, as delivered
-  const t0 = marks.drawn + 2000, t1 = data.samples.at(-1)[0]; // from "Go" (the countdown is 2 s of the warm-up) to the end
+  // From "Go" (the countdown is 2 s of the warm-up) to the end — or to the moment the camera stopped, if it did. Chrome's
+  // file-fed fake camera sometimes stops delivering frames for good on this (very busy) machine; nothing after that counts.
+  const lastFrame = data.stamps.at(-1)?.[0] ?? Infinity, camStopped = data.samples.at(-1)[0] - lastFrame > 3000;
+  const t0 = marks.drawn + 2000, t1 = camStopped ? lastFrame - 500 : data.samples.at(-1)[0];
   // When did the GAME show each move: the runner's state as drawn, frame by frame.
   const shown = Array.from({ length: n }, () => []);
   let was = [];
@@ -178,26 +185,31 @@ function score(L, n, marks, data, info) {
       for (const s of m.squats ?? []) want.push({ kind: 'Sitting', from: at(k * L.frames + s), until: at(k * L.frames + s) + 1000 });
       for (const [up, down] of m.jumps ?? []) want.push({ kind: 'Jump', from: at(k * L.frames + up), until: at(k * L.frames + down) + 400 });
     }
+    // `span` (frames): only this stretch of the clip is labelled for this person; moves outside it are neither asked nor false.
+    const inSpan = (t) => { if (!m.span) return true; const f = frameAt(t) % L.frames; return f >= m.span[0] && f <= m.span[1]; };
     const judge = (list) => {
+      list = list.filter(([t]) => inSpan(t));
       const live = want.filter((w) => w.from > t0 + 300 && w.until < t1), used = new Set(), res = { Jump: { asked: 0, caught: 0, ms: [] }, Sitting: { asked: 0, caught: 0, ms: [] } };
       for (const w of live) {
         const r = res[w.kind]; r.asked++;
         const hit = list.find(([t, s]) => s === w.kind && t >= w.from - 150 && t <= w.until && !used.has(t));
         if (hit) { used.add(hit[0]); r.caught++; r.ms.push(hit[0] - w.from); }
       }
-      const extra = (k) => list.filter(([t, s]) => s === k && !used.has(t) && t > t0 + 300 && !seam(t) && !want.some((w) => w.kind === k && t >= w.from - 400 && t <= w.until + 600)).length;
+      const extra = (k) => list.filter(([t, s]) => s === k && !used.has(t) && t > t0 + 300 && t < t1 && !seam(t) && !want.some((w) => w.kind === k && t >= w.from - 400 && t <= w.until + 600)).length;
       const out = {};
       for (const k of ['Jump', 'Sitting']) out[k === 'Jump' ? 'jumps' : 'ducks'] = { caught: `${res[k].caught}/${res[k].asked}`, false: extra(k), ms: { p50: q(res[k].ms, 0.5), p90: q(res[k].ms, 0.9) } };
       return out;
     };
-    return { game: judge(shown[p]), tracker: judge([...seen[p].Jump.map((t) => [t, 'Jump']), ...seen[p].Sitting.map((t) => [t, 'Sitting'])]) };
+    const mine = data.readings.filter((r) => r[0] > t0 && (r[2] < 0 || r[2] === p) && r[4 + p][0] && inSpan(r[0]));
+    const pinned = +(mine.filter((r) => Math.abs(r[4 + p][3]) > 0.9).length / Math.max(1, mine.length)).toFixed(3);
+    return { pinned, game: judge(shown[p]), tracker: judge([...seen[p].Jump.map((t) => [t, 'Jump']), ...seen[p].Sitting.map((t) => [t, 'Sitting'])]) };
   });
   // Is everyone who is in the picture in the game? Share of readings in play where each seat had someone.
-  const inPlay = data.readings.filter(([t]) => t > t0);
+  const inPlay = data.readings.filter(([t]) => t > t0 && t < t1);
   const present = Array.from({ length: n }, (_, p) => +(inPlay.filter((r) => r[2] < 0 || r[2] === p).filter((r) => r[4 + p][0]).length / Math.max(1, inPlay.filter((r) => r[2] < 0 || r[2] === p).length)).toFixed(3));
   const readingMs = inPlay.filter((r) => r[2] <= 0).map((r) => r[1] - r[0]); // capture → reading in the page
   const span = (inPlay.at(-1)?.[1] - inPlay[0]?.[1]) / 1000, rate = +(inPlay.filter((r) => r[2] <= 0).length / span).toFixed(1);
-  const dts = data.samples.filter(([t]) => t > t0).map((s) => s[1]), first = data.samples.filter(([t]) => t > marks.drawn - 50 && t < marks.drawn + 4000).map((s) => s[1]);
+  const dts = data.samples.filter(([t]) => t > t0 && t < t1).map((s) => s[1]), first = data.samples.filter(([t]) => t > marks.drawn - 50 && t < marks.drawn + 4000).map((s) => s[1]);
   // Away: the room is empty from 40% of the clip for 5 s. How soon does the game let go of the player, and how soon
   // after they are back is the player in the game again (the first reading that has them)?
   let away;
@@ -217,7 +229,7 @@ function score(L, n, marks, data, info) {
   const r0 = data.readings[0]?.[1] ?? 0, early = data.readings.filter((r) => r[1] < r0 + 12000);
   const stall = early.reduce((m, r, i) => (i ? Math.max(m, r[1] - early[i - 1][1]) : m), 0);
   return {
-    clip: `${process.argv[3]}-${variant}`, firstStallMs: Math.round(stall), load1: +execFileSync('sysctl', ['-n', 'vm.loadavg']).toString().split(' ')[1], away, players: n, ...info, cameraFps: +fit.toFixed(1),
+    clip: `${process.argv[3]}-${variant}`, scoredSecs: Math.round((t1 - t0) / 1000), camStoppedAt: camStopped ? Math.round((lastFrame - marks.drawn) / 1000) : undefined, firstStallMs: Math.round(stall), load1: +execFileSync('sysctl', ['-n', 'vm.loadavg']).toString().split(' ')[1], away, players: n, ...info, cameraFps: +fit.toFixed(1),
     people, present, readings: { perSecond: rate, captureToReading: { p50: q(readingMs, 0.5), p90: q(readingMs, 0.9) } },
     frames: { p50: q(dts, 0.5), p95: q(dts, 0.95), worst: q(dts, 1), over50: dts.filter((d) => d > 50).length, count: dts.length },
     start: { worstFrameFirst4s: q(first, 1), over50: first.filter((d) => d > 50).length },
@@ -225,4 +237,9 @@ function score(L, n, marks, data, info) {
   };
 }
 
-if (cmd === 'prep') prep(); else if (cmd === 'run') await measure(); else console.log('usage: people.mjs prep|run <clip> [variant] …');
+// Score an earlier run again (new labels, new rules) from its raw.json: `people.mjs score <clip> [variant] --out DIR [--n 2]`.
+function rescore() {
+  const L = LABELS[clip], out = resolve(opt('out')), { marks, data } = JSON.parse(readFileSync(join(out, 'raw.json')));
+  console.log(JSON.stringify(score(L, +opt('n', Math.min(2, L.people)), marks, data, {})));
+}
+if (cmd === 'prep') prep(); else if (cmd === 'run') await measure(); else if (cmd === 'score') rescore(); else console.log('usage: people.mjs prep|run|score <clip> [variant] …');

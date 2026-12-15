@@ -92,6 +92,9 @@ let landmarker: PoseLandmarker | undefined;
 export function setPlayers(n: number) {
   nPlayers = n;
   players[1].present &&= n === 2;
+  // Going from one player to two (or back) changes who each seat is: seat one was the biggest body, now it is whoever
+  // is on the left. What was learned about the old occupant (their centre, above all) would steer the new one into a wall.
+  forget(0); forget(1);
   void landmarker?.setOptions({ numPoses: n });
   if (worker && track.frames === 'direct') pairUp(n === 2);
   else worker?.postMessage({ type: 'players', n });
@@ -192,6 +195,8 @@ const resetFilters = (F: ReturnType<typeof mkFilters>) =>
 
 const prev: (NormalizedLandmark[] | null)[] = [null, null];
 const lastApply = [0, 0], strangers = [0, 0]; // strangers: readings in a row that belonged to the other side
+// Forget everything learned about the person in a seat (where they stand, their centre, their size): someone else has it now.
+const forget = (i: number) => { const st = stand[i]; prev[i] = null; st.y = st.x = NaN; st.ratio = 0; st.seen.length = 0; resetFilters(filters[i]); };
 // Each player's own standing shoulder height: learned while they stand, re-learned if they walk to a new spot.
 // `seen`: the last few seconds of shoulder height, for the standing height they keep coming back to (see standingY).
 const stand = [{ y: NaN, x: NaN, ratio: 0, seen: [] as number[][] }, { y: NaN, x: NaN, ratio: 0, seen: [] as number[][] }];
@@ -221,10 +226,13 @@ function apply(poses: NormalizedLandmark[][], aspect: number, now = performance.
     lastApply[i] = now;
     const lm = slots[i], F = filters[i], st = stand[i];
     pl.present = !!lm;
-    if (!lm) return void ((prev[i] = null), (st.y = st.x = NaN), (st.ratio = 0), (st.seen.length = 0), resetFilters(F));
+    if (!lm) return void forget(i);
 
     // The shoulder frame is smoothed harder than the hands: its noise is multiplied into every hand reading.
     const raw = bodyFrame(lm, aspect);
+    // A different person in the seat (two of similar size trading places as "the biggest", or a tracker that hopped to
+    // the partner): nobody's shoulders travel a shoulder-width and a half between two camera frames. Start afresh.
+    if (Number.isFinite(F.fx.x) && dt < 0.25 && Math.hypot(raw.x - F.fx.x, raw.y - F.fy.x) > 1.5 * F.sw.x) forget(i);
     // Shoulder width is the unit every hand reading is measured in — but on camera it shrinks whenever you twist,
     // and slicing IS twisting, so the hand dot used to swing with your torso. Torso length does not change with a
     // twist. So: learn this player's shoulder-to-torso ratio while they face the camera (a slowly decaying maximum),

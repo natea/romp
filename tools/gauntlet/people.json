@@ -9,7 +9,14 @@
         "jumps": [[138, 150], [309, 318], [483, 492], [666, 678], [846, 857]]
       }]
     },
-    "duo": { "src": "https://www.youtube.com/watch?v=IvmaekQfKiw 372-412s", "fps": 23.976, "frames": 960, "people": 2, "moves": [] },
+    "duo": {
+      "src": "https://www.youtube.com/watch?v=IvmaekQfKiw 372-412s", "fps": 23.976, "frames": 960, "people": 2,
+      "about": "Two people side by side doing squat jacks in turn (she squats while he stands, then the other way round), then lateral bounds and side shuffles. Seat one is her (screen-left on the TV). Labelled: the squat jacks, frames 60-500, where both stand in one place; pinned = share of that time the seat's steering is hard against a wall.",
+      "moves": [
+        { "span": [60, 500], "squats": [75, 126, 180, 234, 288, 345, 402, 459] },
+        { "span": [60, 500], "squats": [102, 153, 204, 258, 306, 360, 414, 468] }
+      ]
+    },
     "dim": { "src": "https://www.youtube.com/watch?v=kqmQZZnSJwQ 5-40s", "fps": 30, "frames": 1050, "people": 4, "moves": [] }
   }
 }
