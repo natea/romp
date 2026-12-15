@@ -6,7 +6,7 @@
 // Pieces are built once, before "Go", and recycled from behind the camera to the far end. Houses, gates and bunting
 // are made here in code (one mesh, one draw call each, colours painted into the vertices); the trees are Kenney's.
 import { Mesh, StandardMaterial, type Entity } from 'playcanvas';
-import { app, bend, color, fitted, glowLook, ground, lit, node, own, shade, shapes, sky, type Scene, type View } from './engine.ts';
+import { app, bend, color, solid, fitted, glowLook, ground, lit, node, own, shade, shapes, sky, type Scene, type View } from './engine.ts';
 
 export const FAR = -70, LANE = 1.7; // where things come into being, and how wide a lane is
 const A = '/assets/kit/', C = '/assets/city/', N = '/assets/nature/';
@@ -75,14 +75,19 @@ function houses(pt: Paint, side: number, from: number) {
     const cz = z - w / 2, x = side * (from + d / 2), wall = hex(pick(WALLS)), trim = mix(wall, [1, 1, 1], 0.55), face = x - side * (d / 2) + side * -0.02;
     pt.box(x, 0, cz, d, h, w, wall, 0.4);
     pt.box(x, 0, cz, d + 0.12, 0.5, w + 0.12, mix(wall, [0, 0, 0], 0.45), 0); // a plinth
-    if (Math.random() < 0.75) pt.roof(x, h, cz, d, 1.6 + Math.random() * 1.2, w, hex(pick(ROOFS)));
-    else pt.box(x, h, cz, d + 0.3, 0.35, w + 0.3, trim, 0); // a flat roof with a lip
+    if (Math.random() < 0.75) {
+      pt.roof(x, h, cz, d, 1.6 + Math.random() * 1.2, w, hex(pick(ROOFS)));
+      if (Math.random() < 0.6) pt.box(x + side * d * 0.2, h, cz + (Math.random() - 0.5) * w * 0.5, 0.6, 2.4, 0.6, hex('#9a3412'), 0.2, hex('#292524')); // a chimney
+    } else pt.box(x, h, cz, d + 0.3, 0.35, w + 0.3, trim, 0); // a flat roof with a lip
+    // Some houses are shops: a striped awning over the ground floor, out over the pavement.
+    if (Math.random() < 0.45) awning(pt, side * from, side, cz, w - 0.4, hex(pick(BUNTING)));
     // Windows on the side facing the road: glass, with a pale frame, lit warm in some.
     const cols = Math.max(1, Math.floor(w / 1.5));
     for (let f = 0; f < floors; f++) for (let k = 0; k < cols; k++) {
       const wz = cz - w / 2 + (k + 0.5) * (w / cols), wy = 0.9 + f * 2.6;
       if (f === 0 && k === Math.floor(cols / 2)) { window_(pt, face, side, 0.25, wz, 0.95, 1.9, hex('#7c2d12'), trim); continue; } // the door
       window_(pt, face, side, wy, wz, 0.85, 1.15, Math.random() < 0.3 ? hex('#fde68a') : hex('#1e3a5f'), trim);
+      if (f > 0 && Math.random() < 0.5) { const bx = side * from - side * 0.22; pt.box(bx, wy - 0.38, wz, 0.42, 0.28, 1.05, hex('#7c2d12'), 0.2); for (let j = 0; j < 4; j++) pt.box(bx, wy - 0.1, wz - 0.4 + j * 0.27, 0.3, 0.22, 0.22, hex(pick(['#f43f5e', '#fde047', '#e879f9', '#fb923c'])), 0, hex('#22c55e')); } // a box of flowers
     }
     z -= w + 0.05;
   }
@@ -93,6 +98,18 @@ function window_(pt: Paint, face: number, side: number, y: number, z: number, w:
   q(x, z - w / 2 - 0.12, z + w / 2 + 0.12, y - 0.12, y + h + 0.12, frame);
   q(x - side * 0.01, z - w / 2, z + w / 2, y, y + h, glass);
   q(x - side * 0.02, z - w / 2 - 0.2, z + w / 2 + 0.2, y - 0.22, y - 0.08, frame); // a sill
+}
+// A striped shop awning: a sloping sheet from the wall out over the pavement, in stripes of white and a colour.
+function awning(pt: Paint, face: number, side: number, z: number, w: number, col: RGB) {
+  const x0 = face, x1 = face - side * 1.3, y0 = 3.0, y1 = 2.35, n = Math.max(3, Math.round(w / 0.45)), white = hex('#fff7ed');
+  for (let k = 0; k < n; k++) {
+    const za = z - w / 2 + (k / n) * w, zb = z - w / 2 + ((k + 1) / n) * w, c = k % 2 ? white : col, lo = mix(c, [0, 0, 0], 0.18);
+    if (side > 0) pt.quad([[x1, y1, za], [x1, y1, zb], [x0, y0, zb], [x0, y0, za]], [-0.45, 0.9, 0], [lo, lo, c, c]);
+    else pt.quad([[x1, y1, zb], [x1, y1, za], [x0, y0, za], [x0, y0, zb]], [0.45, 0.9, 0], [lo, lo, c, c]);
+    // the scalloped front edge
+    const fz = (za + zb) / 2;
+    if (side > 0) pt.tri([[x1, y1, za], [x1, y1 - 0.35, fz], [x1, y1, zb]], [-1, 0, 0], c); else pt.tri([[x1, y1, zb], [x1, y1 - 0.35, fz], [x1, y1, za]], [1, 0, 0], c);
+  }
 }
 // Strings of little flags across the road, sagging between the rooftops.
 function bunting(pt: Paint, x: number, y: number, z: number, sag: number) {
@@ -119,9 +136,14 @@ export async function makeWorld({ scene, root, n, stage, trackX, view }: { scene
   // Light: a strong, warm sun low over the right shoulder and a blue sky fill, so every shape has a bright side and a
   // shaded side. Haze is kept far away and coloured like the sky's foot: the world stays saturated until the horizon.
   const haze = night ? '#2b1a5c' : '#bde3f7', tracks = Array.from({ length: n }, (_, p) => trackX(p));
-  scene.sky(haze); scene.fog(haze, 45, 105); scene.ambient(night ? '#8f9cff' : '#bcd8ff', night ? 0.55 : 0.62);
+  scene.sky(haze); scene.fog(haze, 45, 105); scene.ambient(night ? '#8f9cff' : '#8fb2ff', night ? 0.55 : 0.6);
   const sun = scene.root.findByName('sun') as Entity | null;
-  if (sun?.light) { sun.light.color = color(night ? '#c7d2fe' : '#fff1d6'); sun.light.intensity = night ? 0.7 : 1.25; sun.setPosition(0, 0, 0); sun.setEulerAngles(-58, 35, 0); sun.rotateLocal(90, 0, 0); }
+  // The sun casts real shadows (one map, near the runner only): houses shade the road, trees pool shade at their feet,
+  // the runner and every barrel stand on their own shadow. Warm sun, cool sky: what is in shadow turns blue.
+  if (sun?.light) {
+    const L = sun.light; L.color = color(night ? '#c7d2fe' : '#ffdca8'); L.intensity = night ? 0.7 : 1.45; sun.setPosition(0, 0, 0); sun.setEulerAngles(-50, -40, 0); sun.rotateLocal(90, 0, 0);
+    L.castShadows = true; L.shadowResolution = 2048; L.shadowDistance = 42; L.shadowBias = 0.25; L.normalOffsetBias = 0.06; L.shadowIntensity = 0.75;
+  }
   const heaven = sky(scene, night, 0.63, view), earth = ground(scene, { tracks, lane: LANE, city: night, fog: haze, fogFrom: 45, fogTo: 105, size: [220, -FAR + 70], z: FAR / 2 - 8 });
 
   // Models: every instance is a clone of one fitted original.
@@ -147,6 +169,7 @@ export async function makeWorld({ scene, root, n, stage, trackX, view }: { scene
     shield: (g, lanes) => { node(g, glowQuad, gold, [lanes[0] * LANE, 1.3, -0.2]).setLocalScale(1.7, 1.7, 1); return [put(g, heart, lanes[0] * LANE, 1.3, 0)]; },
     double: (g, lanes) => { node(g, glowQuad, gold, [lanes[0] * LANE, 1.3, -0.2]).setLocalScale(1.7, 1.7, 1); return [put(g, star, lanes[0] * LANE, 1.3, 0)]; },
   };
+  for (const kind of Object.keys(build) as Kind[]) { const made = build[kind]; build[kind] = (g, lanes) => { const out = made(g, lanes); solid(g); return out; }; }
   // One of each, hidden: the stage warms up whatever is in the scene before "Go", so the first barrel costs nothing.
   (Object.keys(build) as Kind[]).forEach((kind) => { const g = node(root); build[kind](g, [0]); g.enabled = false; });
 
@@ -184,10 +207,13 @@ export async function makeWorld({ scene, root, n, stage, trackX, view }: { scene
   let tail = 12 - SEG / 2;
   while (tail > FAR - 24) { lay(tail); tail -= SEG; }
 
+  solid(root); solid(scene.root.findByName('round') ?? scene.root);
+  let lit_ = false;
   return {
     build, dark,
     world: {
       drive(move: number, dist: number, _dt: number) {
+        if (!lit_) { lit_ = true; solid(scene.root); } // the runners too, once they are on stage
         tail += move;
         for (const p of pieces) if (p.busy) { p.z += move; if (p.z > 12 + SEG / 2) { p.busy = false; p.e.enabled = false; } else p.e.setLocalPosition(0, 0, p.z); }
         while (tail > FAR - 24) { lay(tail); tail -= SEG; }

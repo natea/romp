@@ -6,7 +6,7 @@ import {
   AppBase, AppOptions, WebglGraphicsDevice, RenderComponentSystem, CameraComponentSystem, LightComponentSystem, AnimComponentSystem,
   ContainerHandler, TextureHandler, Entity, Color, Mesh, MeshInstance, StandardMaterial, ShaderMaterial, VertexBuffer, VertexFormat, CameraFrame,
   SphereGeometry, BoxGeometry, CylinderGeometry, ConeGeometry, CapsuleGeometry, TorusGeometry, BoundingBox, Mat4, Vec3, Quat,
-  FILLMODE_NONE, RESOLUTION_AUTO, PROJECTION_ORTHOGRAPHIC, PROJECTION_PERSPECTIVE, GAMMA_SRGB, TONEMAP_LINEAR, FOG_LINEAR, FOG_NONE,
+  FILLMODE_NONE, RESOLUTION_AUTO, BLEND_NONE, PROJECTION_ORTHOGRAPHIC, PROJECTION_PERSPECTIVE, GAMMA_SRGB, TONEMAP_LINEAR, FOG_LINEAR, FOG_NONE,
   BLEND_NORMAL, CULLFACE_NONE, CULLFACE_FRONT, SEMANTIC_POSITION, SEMANTIC_ATTR12, SEMANTIC_ATTR13, TYPE_FLOAT32, BUFFER_DYNAMIC, SHADERLANGUAGE_GLSL, CHUNKAPI_2_8,
   Texture, ShaderChunks, PIXELFORMAT_RGBA8, FILTER_LINEAR, ADDRESS_CLAMP_TO_EDGE, BLEND_ADDITIVEALPHA, SEMANTIC_TEXCOORD0,
   type Asset, type Geometry, type Material, type ContainerResource, type GraphNode,
@@ -594,34 +594,39 @@ export function sky(scene: Scene, night: boolean, horizon: number, view: View, d
 // city, paved in slabs), the road is asphalt with two dashed lane lines, solid edges and a kerb; everything scrolls with
 // uDrive (distance travelled), lines stay crisp into the distance, and it fades into the fog colour like the rest.
 export function ground(scene: Scene, o: { tracks: number[]; lane: number; city: boolean; fog: string; fogFrom: number; fogTo: number; size: [number, number]; z: number; y?: number }) { // tracks: [] = no road, just ground
-  const m = own(new ShaderMaterial({
-    uniqueName: `romp-ground-${o.city ? 'city' : 'park'}`,
-    attributes: { vertex_position: SEMANTIC_POSITION },
-    vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_view; uniform mat4 matrix_viewProjection; varying vec3 vW; varying float vDepth;
-      ${BENT}
-      void main(void) { vec4 w = matrix_model * vec4(vertex_position, 1.0); vW = w.xyz; w.xyz = bent(w.xyz); vDepth = -(matrix_view * w).z; gl_Position = matrix_viewProjection * w; }`,
-    fragmentGLSL: `#include "gammaPS"
-      varying vec3 vW; varying float vDepth; uniform float uDrive; uniform vec3 uFog; uniform vec2 uFogRange; uniform vec2 uTracks; uniform float uLane;
-      float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 q) { vec2 i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
-      void main(void) {
-        float z = vW.z - uDrive, soft = 0.012 + vDepth * 0.0035, dx = min(abs(vW.x - uTracks.x), abs(vW.x - uTracks.y)), half_ = uLane * 1.65;
-        ${o.city ? `vec2 slab = vec2(vW.x, z) / 2.2; float joint = smoothstep(0.0, soft * 1.5, min(fract(slab.x), fract(slab.y))); vec3 c = mix(vec3(0.10, 0.10, 0.13), vec3(0.20, 0.20, 0.25) + 0.03 * hash(floor(slab)), joint);`
-                 : `float band = step(0.5, fract(z / 9.0)); vec3 c = mix(vec3(0.20, 0.42, 0.10), vec3(0.26, 0.50, 0.13), band) * (0.86 + 0.28 * noise(vec2(vW.x, z) * 1.7)); c = mix(c, vec3(0.30, 0.56, 0.16), smoothstep(0.62, 0.9, noise(vec2(vW.x, z) * 0.35)) * 0.5);`}
+  // A lit material, so it takes the sun, the sky and the shadows of everything standing on it; only its colour is
+  // painted here, from where each pixel is in the (un-bent) world. The engine's own fog fades it into the haze.
+  const m = own(new StandardMaterial());
+  m.useMetalness = false; m.specular = color('#000000'); m.gloss = 0; m.useSkybox = false; m.diffuse = color('#ffffff');
+  m.shaderChunksVersion = CHUNKAPI_2_8;
+  m.getShaderChunks(SHADERLANGUAGE_GLSL).set('diffusePS', `uniform float uDrive; uniform vec2 uTracks; uniform float uLane; uniform vec2 uBend;
+      float gHash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
+      float gNoise(vec2 q) { vec2 i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f); return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + vec2(1.0, 1.0)), f.x), f.y); }
+      void getAlbedo() {
+        float ahead = max(0.0, -vPositionW.z - 1.0); vec2 vW = vec2(vPositionW.x - uBend.x * ahead * ahead, vPositionW.z); // undo the bend: the pattern is laid on the flat world
+        float z = vW.y - uDrive, dx = min(abs(vW.x - uTracks.x), abs(vW.x - uTracks.y)), soft = 0.01 + fwidth(dx) * 1.2, half_ = uLane * 1.65;
+        ${o.city ? `vec2 slab = vec2(vW.x, z) / 2.2; float joint = smoothstep(0.0, soft * 1.5, min(fract(slab.x), fract(slab.y))); vec3 c = mix(vec3(0.10, 0.10, 0.13), vec3(0.20, 0.20, 0.25) + 0.03 * gHash(floor(slab)), joint);`
+                 : `float band = step(0.5, fract(z / 9.0)); vec3 c = mix(vec3(0.20, 0.46, 0.08), vec3(0.27, 0.55, 0.11), band) * (0.86 + 0.28 * gNoise(vec2(vW.x, z) * 1.7)); c = mix(c, vec3(0.32, 0.60, 0.14), smoothstep(0.62, 0.9, gNoise(vec2(vW.x, z) * 0.35)) * 0.5);`}
         float onRoad = smoothstep(half_ + soft, half_ - soft, dx), kerb = smoothstep(half_ + 0.34 + soft, half_ + 0.34 - soft, dx) * (1.0 - onRoad);
-        vec3 kerbC = mix(vec3(0.85, 0.16, 0.16), vec3(0.95), step(0.5, fract(z / 2.4))); c = mix(c, ${o.city ? 'kerbC' : 'vec3(0.62, 0.55, 0.42)'}, kerb);
-        vec3 road = ${o.city ? 'vec3(0.13, 0.13, 0.16)' : 'vec3(0.33, 0.35, 0.52)'} * (0.9 + 0.16 * noise(vec2(vW.x * 6.0, z * 1.5))) * mix(0.72, 1.0, smoothstep(half_, half_ - 0.9, dx));
+        vec3 kerbC = mix(vec3(0.85, 0.16, 0.16), vec3(0.95), step(0.5, fract(z / 2.4))); c = mix(c, ${o.city ? 'kerbC' : 'vec3(0.80, 0.72, 0.56)'}, kerb);
+        vec3 road = ${o.city ? 'vec3(0.13, 0.13, 0.16)' : 'vec3(0.30, 0.31, 0.50)'} * (0.9 + 0.16 * gNoise(vec2(vW.x * 6.0, z * 1.5))) * mix(0.72, 1.0, smoothstep(half_, half_ - 0.9, dx));
         float edge = smoothstep(0.07 + soft, 0.07 - soft, abs(dx - (half_ - 0.22))), dash = smoothstep(0.06 + soft, 0.06 - soft, abs(dx - uLane * 0.5)) * step(0.45, fract(z / 5.2));
         road = mix(road, vec3(0.96), max(edge, dash) * 0.92);
-        c = mix(c, road, onRoad);
-        c = mix(c, uFog, clamp((vDepth - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0));
-        gl_FragColor = vec4(gammaCorrectOutput(c), 1.0);
-      }`,
-  }));
-  m.setParameter('uDrive', 0); m.setParameter('uFog', linear(o.fog)); m.setParameter('uFogRange', [o.fogFrom, o.fogTo]); m.setParameter('uTracks', o.tracks.length ? [o.tracks[0], o.tracks[o.tracks.length - 1]] : [9999, 9999]); m.setParameter('uLane', o.lane);
+        dAlbedo = mix(c, road, onRoad);
+      }`);
+  m.setParameter('uDrive', 0); m.setParameter('uTracks', o.tracks.length ? [o.tracks[0], o.tracks[o.tracks.length - 1]] : [9999, 9999]); m.setParameter('uLane', o.lane);
   m.update();
-  node(scene.root, shapes.strip(o.size[0], o.size[1], 96), m, [0, o.y ?? 0, o.z]); // cut across in strips, so it can bend
+  const e = node(scene.root, shapes.strip(o.size[0], o.size[1], 96), m, [0, o.y ?? 0, o.z]); // cut across in strips, so it can bend
+  e.render!.receiveShadows = true;
   return { drive: (v: number) => m.setParameter('uDrive', v) };
+}
+
+// Turn on cast (and received) shadows for everything solid under `e`; glows, halos and shades stay out of it.
+export function solid(e: GraphNode, receive = true) {
+  for (const r of (e as Entity).findComponents('render') as unknown as { castShadows: boolean; receiveShadows: boolean; meshInstances: MeshInstance[] }[]) {
+    if (r.meshInstances.some((mi) => !(mi.material instanceof StandardMaterial) || mi.material.blendType !== BLEND_NONE)) continue;
+    r.castShadows = true; r.receiveShadows = receive;
+  }
 }
 
 // A clearing in the woods, for games that are played on the stage's flat plane (so hands, figures and popups all
