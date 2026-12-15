@@ -1,6 +1,6 @@
 # Blind judge
 
-This folder has two entries, A and B, from two different games. Each is either one still (A.png, B.png) or a silent clip with extracts: `-overview.jpg` (twelve frames across the whole clip), `-motion.jpg` (nine consecutive frames, a tenth of a second apart), and three full-size frames. Pull more frames with ffmpeg if you want them.
+This folder has two entries, A and B: two pieces of game footage. Each is either one still (A.png, B.png) or a silent clip with extracts: `-overview.jpg` (twelve frames across the whole clip), `-motion.jpg` (nine consecutive frames, a tenth of a second apart), and three full-size frames. Pull more frames with ffmpeg if you want them.
 
 You do not know who made either one or why you are being asked. Do not guess, do not try to find out, and do not let a name you recognise win the point: judge only what is on screen. Do not read anything outside this folder.
 

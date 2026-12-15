@@ -21,3 +21,4 @@ for (const [letter, file, at] of [[flip ? 'B' : 'A', ours, opt('ours-at', '5')],
 }
 writeFileSync(join(MAIN, `.gauntlet/keys/${lane}-${round}.json`), JSON.stringify({ dir, ours: flip ? 'B' : 'A', reference: ref.split('/').pop() }));
 console.log(dir);
+console.error(`Judge it with: node tools/gauntlet/judge.mjs ${dir}   (not a subagent: those can see our commit titles)`);
