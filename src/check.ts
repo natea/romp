@@ -1,10 +1,12 @@
 // The one runnable check: `npm run check`. Fails if the input maths or the streak logic breaks.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { assignSlots, frameClock, handInZone, isAir, isLow, palm, leanOf, limbAngles, OneEuro, poseMatch, tuning } from './pose.ts';
-import { ACTIONS, KEYS, SIZES, SKILLS, course, cueOf, earOf, puppet } from './duel.ts';
+import { assignSlots, frameClock, standingY, handInZone, isAir, isLow, palm, leanOf, limbAngles, OneEuro, poseMatch, tuning } from './pose.ts';
+import { ACTIONS, KEYS, SIZES, SKILLS, beatClock, beatsOf, course, cueOf, earOf, gapOf, puppet } from './duel.ts';
 import { CHORDS, CHORD_TIME, chordEar, chordNotes, chordPrompts, isChord, spellChord } from './chords.ts';
+import { CLEAR, audit, lensOf, nearest, overheadAt, roomAt } from './clear.ts';
 import { summary, DAY_GOAL } from './stats.ts';
+import { chordOf, clashes, harmonise, safeTones } from './harmony.ts';
 import { STARS, STAGES, BADGES, badgesOf, bestStars, dailyChallenges, levelOf, sessionXp, starGoals, starsFor, unlockedStage, variantOf, xpOf } from './meta.ts';
 
 // A body: shoulders 0.1 apart (camera frame, aspect 1) centred at cx, wrists wherever we put them.
@@ -121,8 +123,18 @@ assert.ok(daily[0].have === Math.min(daily[0].goal, 120));
 {
   const at = (lift: number, liftV: number) => ({ lift, liftV }) as Parameters<typeof isLow>[0];
   assert.ok(isLow(at(-0.3, -2.5)) && !isLow(at(-0.3, -0.3)) && !isLow(at(-0.1, -2.5)) && isLow(at(-0.7, 0)));
-  assert.ok(isAir(at(0.15, 2.5)) && !isAir(at(0.15, 0.4)) && !isAir(at(0.05, 3)) && isAir(at(0.4, -1)));
+  assert.ok(isAir(at(0.15, 3)) && !isAir(at(0.15, 0.4)) && !isAir(at(0.05, 3)) && isAir(at(0.4, -1)));
   assert.ok(!isAir(at(-0.4, 3))); // driving up out of a squat is not a jump
+  assert.ok(!isLow(at(-0.27, -1.5)) && !isAir(at(0.15, 2))); // a quick quarter-width dip or rise (a lean, a wider stance) is neither
+}
+
+// Standing height: a player who squats half the time (shoulders at y 0.5 standing, 0.6 squatting), with a jump now and
+// then (0.45), still stands at 0.5; and the last 5 s is all that counts.
+{
+  const seen: number[][] = [];
+  for (let t = 0; t < 6000; t += 33) seen.push([t, Math.floor(t / 750) % 2 ? 0.6 : t % 3000 < 300 ? 0.45 : 0.5]);
+  assert.equal(standingY(seen, 6000), 0.5);
+  assert.ok(seen[0][0] >= 1000);
 }
 
 // Chords: any octave, inversion or doubling counts; a missing or extra note does not.
@@ -211,6 +223,37 @@ SKILLS.forEach((_, skill) => KEYS.forEach((key, k) => SIZES.forEach((_, size) =>
   act('jump', 8); act('duck', 8.2); assert.ok(height(8.3, false) < 0); act('home', 8.4); assert.equal(height(8.5, false), 0); assert.equal(b.lane, 0);
 }
 
+{ // The band under the duel: whatever the musician plays, in any key and at any skill, the band's notes never rub against it.
+  const name = (c: { root: number; tones: number[] }) => `${c.root}:${c.tones.join(',')}`;
+  // In C, single notes: B is G7's third, D♯ the fifth of A♭, B♭ is B♭: a jump or a duck sounds like a big moment, then home.
+  assert.deepEqual(ACTIONS.map((a) => name(harmonise(cueOf(0, 0, 0, a).hand, 0))), ['7:7,11,2,5', '0:0,4,7', '2:2,5,9', '8:8,0,3', '10:10,2,5']);
+  assert.equal(name(harmonise(cueOf(3, 0, 0, 'left').hand, 0)), name(chordOf(7, 'dom7'))); // B D F: the band hears G7
+  assert.equal(name(harmonise(cueOf(3, 0, 0, 'home').hand, 0)), name(chordOf(0, 'maj')));
+  assert.equal(name(harmonise([], 0, 60, chordOf(5, 'maj'))), name(chordOf(5, 'maj'))); // keys up: the band stays where it was
+  for (let skill = 0; skill < SKILLS.length; skill++) for (let k = 0; k < KEYS.length; k++) for (let size = 0; size < SIZES.length; size++) for (const a of ACTIONS) {
+    const hand = cueOf(skill, k, size, a).hand, tonic = (cueOf(0, k, 0, 'home').hand[0]) % 12, c = harmonise(hand, tonic), ok = safeTones(c, hand);
+    assert.ok(ok.length >= 2, `${skill} ${k} ${a}: the band has something to play`);
+    assert.ok(hand.every((h) => c.tones.includes(h % 12)) || skill === 1, `${skill} ${k} ${a}: what is played is in the band's chord`);
+    for (const n of ok) for (const h of hand) assert.ok(!clashes(n, h) || hand.some((x) => x % 12 === n), `${skill} ${k} ${a}`);
+  }
+  // Any fistful of keys at all: still nothing a semitone from a key held, unless that key is held too.
+  for (let trial = 0; trial < 2000; trial++) {
+    const hand = Array.from({ length: 1 + (trial % 5) }, () => 48 + Math.floor(Math.random() * 30)), c = harmonise(hand, trial % 12);
+    for (const n of safeTones(c, hand)) for (const h of hand) assert.ok(!clashes(n, h) || hand.some((x) => x % 12 === n));
+  }
+}
+
+{ // Chord Duel keeps the band's time: gaps and leads are whole beats, and the road's clock settles on the sound clock without a jerk.
+  const bpm = +/duel: \{ bpm: (\d+)/.exec(readFileSync(new URL('./audio.ts', import.meta.url), 'utf8'))![1], beat = 60 / bpm, road = readFileSync(new URL('./highway.ts', import.meta.url), 'utf8');
+  const leads = [...(/LEAD: .*?= \{(.*?)\}/.exec(road)![1] + /APART = [\d.]+/.exec(road)![0].replace('APART =', ',:')).matchAll(/: ?([\d.]+)/g)].map((m) => +m[1] / beat);
+  assert.equal(leads.length, 6); for (const l of leads) assert.ok(Math.abs(l - Math.round(l)) < 1e-6 && l >= 1, `lead of ${l} beats`);
+  for (const pace of [1, 2, 3]) for (let skill = 0; skill < SKILLS.length; skill++) for (let steps = 0; steps < 20; steps++) { const n = beatsOf(gapOf(pace, steps, skill), beat); assert.ok(Number.isInteger(n) && n * beat >= 2 && Math.abs(n * beat - gapOf(pace, steps, skill)) <= beat, `${pace} ${skill} ${steps}`); }
+  const { c, tick } = beatClock(beat); let heard = 1.23; tick(1 / 60, heard); assert.ok(Math.abs(c.at - heard) < 1e-9);
+  heard += 0.2; for (let i = 0; i < 240; i++) { const step = tick(1 / 60, (heard += 1 / 60)); assert.ok(step > 0.7 / 60 && step < 1.3 / 60); } // a hitch: caught up smoothly
+  assert.ok(Math.abs(c.off) < 0.005, `settled, ${c.off}`);
+  const was = c.at; for (let i = 0; i < 60; i++) tick(1 / 60, null); assert.ok(Math.abs(c.at - was - 1) < 1e-6); // no sound: plain time
+}
+
 // The public demo must offer only playable games, goals, and attainable badges.
 assert.deepEqual(Object.keys(STARS).sort(), ['run', 'slice']);
 assert.deepEqual(readdirSync(new URL('./games/', import.meta.url)).sort(), ['run.ts', 'slice.ts']);
@@ -236,3 +279,15 @@ for (let day = 1; day <= 366; day++) {
 }
 
 console.log('ok');
+
+// The clear corridor: what slides past the camera leaves the picture while it is still far from the lens.
+{
+  const lens = lensOf({ position: [0, 6, 10], lookAt: [0, 0, -16], fov: 55 });
+  assert.equal(nearest(lens, 0, 6), 0); // straight at the lens: it would go through it
+  assert.ok(nearest(lens, 12, 3) > nearest(lens, 8, 3) && nearest(lens, 8, 3) > nearest(lens, 4, 3)); // further out, gone sooner
+  const x = roomAt(lens, 1, 9), over = overheadAt(lens);
+  assert.ok(nearest(lens, x, 5) >= CLEAR && nearest(lens, 0, over) >= CLEAR && nearest(lens, 0, over - 1) < CLEAR);
+  assert.equal(audit(lens, [x + 0.1, 2, 0, 0, over + 0.1, 0]), undefined);
+  assert.ok(audit(lens, [x + 0.1, 2, 0, 3, 5, 0])!.x === 3);
+  assert.ok(audit(lens, [0, over + 1, 0], CLEAR, { half: 3, low: 2.5 })); // nothing at all may hang behind a duel's race bar
+}

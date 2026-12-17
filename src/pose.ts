@@ -49,11 +49,13 @@ export const tuning = {
   handHold: 0.25, // seconds a hand keeps its last position after tracking loses it — stops flicker
   jump: 0.3, // lift above this = in the air
   crouch: -0.6, // lift below this = ducking
-  riseFast: 1.5, dropFast: 1.2, // lift speed (shoulder-widths/s) that says "this is a jump / a squat" once it is 40% of the way there
+  // Lift speed (shoulder-widths/s) that says "this is a jump / a squat" once it is 40% of the way there. Quick enough that
+  // a real squat or jump is still caught as early as ever (measured on footage), but a sideways lean, a wider stance or
+  // standing tall again — a quick dip or rise of a quarter shoulder-width — no longer jumps or ducks the runner.
+  riseFast: 2.5, dropFast: 2,
   leanOver: 0.3, // |lean| above this = leaning
   handUp: 0.5, // hand y above this = raised
   freezeStill: 1.5, // Freeze: movement rate (shoulder-widths of limb travel per second) that counts as "you moved"
-  standBand: 0.25, // |lift| inside this counts as "standing"; the baseline follows it slowly
   energyDeadband: 0.05, // per-landmark travel (shoulder-widths/frame) ignored as jitter
   energyPerPoint: 12, // shoulder-widths of summed limb travel per activity point
   model: (stored('romp.model') === 'lite' ? 'lite' : 'full') as 'lite' | 'full', // full: steadier wrists, a few ms slower. Switchable on the Tracking screen.
@@ -79,8 +81,13 @@ const mkPlayer = (): Player => ({
 });
 export const players: [Player, Player] = [mkPlayer(), mkPlayer()];
 export const perf = { fps: 0, delegate: '' };
-queueMicrotask(() => Object.assign(globalThis, { __romp: { perf, track, tuning, players, grip } })); // a handle for DevTools over adb — read-only by convention
+queueMicrotask(() => Object.assign(globalThis, { __romp: { perf, track, tuning, players, grip, listen } })); // a handle for DevTools over adb — read-only by convention
 export const sim = new URLSearchParams(globalThis.location?.search ?? '').has('sim');
+// ?probe: the measuring rig (tools/gauntlet/people.mjs) is watching. Games then expose their test hooks, and every
+// tracker reading is handed to `listen` the moment it lands, with the number the footage stamped on its frame (see
+// pose.worker.ts stampOf). Costs nothing when nobody listens.
+export const probe = sim || new URLSearchParams(globalThis.location?.search ?? '').has('probe');
+export const listen = { reading: null as null | ((t: number, seat: number, frame: number) => void) };
 
 let nPlayers = 1;
 export const playerCount = () => nPlayers;
@@ -88,6 +95,9 @@ let landmarker: PoseLandmarker | undefined;
 export function setPlayers(n: number) {
   nPlayers = n;
   players[1].present &&= n === 2;
+  // Going from one player to two (or back) changes who each seat is: seat one was the biggest body, now it is whoever
+  // is on the left. What was learned about the old occupant (their centre, above all) would steer the new one into a wall.
+  forget(0); forget(1);
   void landmarker?.setOptions({ numPoses: n });
   if (worker && track.frames === 'direct') pairUp(n === 2);
   else worker?.postMessage({ type: 'players', n });
@@ -188,8 +198,19 @@ const resetFilters = (F: ReturnType<typeof mkFilters>) =>
 
 const prev: (NormalizedLandmark[] | null)[] = [null, null];
 const lastApply = [0, 0], strangers = [0, 0]; // strangers: readings in a row that belonged to the other side
+// Forget everything learned about the person in a seat (where they stand, their centre, their size): someone else has it now.
+const forget = (i: number) => { const st = stand[i]; prev[i] = null; st.y = st.x = NaN; st.ratio = 0; st.seen.length = 0; resetFilters(filters[i]); };
 // Each player's own standing shoulder height: learned while they stand, re-learned if they walk to a new spot.
-const stand = [{ y: NaN, x: NaN, since: 0, ratio: 0 }, { y: NaN, x: NaN, since: 0, ratio: 0 }];
+// `seen`: the last few seconds of shoulder height, for the standing height they keep coming back to (see standingY).
+const stand = [{ y: NaN, x: NaN, ratio: 0, seen: [] as number[][] }, { y: NaN, x: NaN, ratio: 0, seen: [] as number[][] }];
+// Where someone stands, from the last 5 s of their shoulder height: a high point of it (70% of the time they were lower,
+// i.e. squatting or simply standing; 30% higher). Short jumps and squats both fall outside it, so it is still right
+// for a player who squats half the time — and right a second after they first appear, even if that was mid-squat.
+export function standingY(seen: number[][], now: number) {
+  while (seen.length && now - seen[0][0] > 5000) seen.shift();
+  const ys = seen.map((s) => s[1]).sort((a, b) => a - b);
+  return ys[Math.floor((ys.length - 1) * 0.3)];
+}
 // `now` is when the frame was captured, so every reading carries its true age and speeds use true frame spacing.
 // With two players each has a tracker of their own, looking at their own side of the picture (see startWorker): a
 // reading then arrives for one `seat` at a time, in its own rhythm. With one player, one tracker sees the whole frame.
@@ -208,10 +229,13 @@ function apply(poses: NormalizedLandmark[][], aspect: number, now = performance.
     lastApply[i] = now;
     const lm = slots[i], F = filters[i], st = stand[i];
     pl.present = !!lm;
-    if (!lm) return void ((prev[i] = null), (st.y = st.x = NaN), (st.ratio = 0), resetFilters(F));
+    if (!lm) return void forget(i);
 
     // The shoulder frame is smoothed harder than the hands: its noise is multiplied into every hand reading.
     const raw = bodyFrame(lm, aspect);
+    // A different person in the seat (two of similar size trading places as "the biggest", or a tracker that hopped to
+    // the partner): nobody's shoulders travel a shoulder-width and a half between two camera frames. Start afresh.
+    if (Number.isFinite(F.fx.x) && dt < 0.25 && Math.hypot(raw.x - F.fx.x, raw.y - F.fy.x) > 1.5 * F.sw.x) forget(i);
     // Shoulder width is the unit every hand reading is measured in — but on camera it shrinks whenever you twist,
     // and slicing IS twisting, so the hand dot used to swing with your torso. Torso length does not change with a
     // twist. So: learn this player's shoulder-to-torso ratio while they face the camera (a slowly decaying maximum),
@@ -237,10 +261,12 @@ function apply(poses: NormalizedLandmark[][], aspect: number, now = performance.
       }
     });
 
-    if (Number.isNaN(st.y)) st.y = raw.y;
+    // The standing height follows where they keep standing (standingY), never where they happen to be: a baseline
+    // learned mid-squat used to read every stand-up as a jump, for the rest of the round.
+    st.seen.push([now, raw.y]);
+    const usual = standingY(st.seen, now);
+    st.y = Number.isNaN(st.y) ? raw.y : st.y + (usual - st.y) * Math.min(1, dt * 3);
     const lift = (st.y - raw.y) / f.sw;
-    if (Math.abs(lift) < tuning.standBand) { st.y += (raw.y - st.y) * 0.02; st.since = now; }
-    else if (now - st.since > 4000) st.y = raw.y; // out of band for 4s = they moved, not a 4s squat
     pl.lift = F.lift.next(lift, dt);
     pl.liftV = F.lift.dx;
     pl.lean = F.lean.next(leanOf(lm, aspect), dt);
@@ -278,7 +304,7 @@ export function wantCutout(on: boolean) {
 }
 
 // camFps vs the pose fps tells you which side is the bottleneck; grab = copying the frame out, model = the tracker itself.
-export const track = { lag: 0, camera: '', camFps: 0, grabMs: 0, modelMs: 0, frames: '', partner: '', fps2: 0, model2: 0 }; // partner/fps2/model2: player two's own tracker // frames: 'direct' (streamed to the tracker) or 'copied'
+export const track = { boot: {} as Record<string, number>, lag: 0, camera: '', camFps: 0, grabMs: 0, modelMs: 0, frames: '', partner: '', fps2: 0, model2: 0 }; // partner/fps2/model2: player two's own tracker // frames: 'direct' (streamed to the tracker) or 'copied'
 
 // Fist-to-press. The pose model cannot see fingers, so while a menu wants it (`want`), the palm of the pointing hand
 // is cropped out of the frame and sent to a hand model after each pose result. Games never set `want`: zero cost in play.
@@ -325,15 +351,48 @@ export function frameClock() {
 // worker, the page never touches a pixel: no copy, and no dependence on a main thread that is busy drawing the game.
 // Otherwise frames are copied out of the <video> as ImageBitmaps, one in the tracker and the newest waiting behind it.
 let worker: Worker | undefined;
-async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStreamTrack) {
-  if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return false;
-  const w = new Worker(new URL('./pose.worker.ts', import.meta.url));
-  const ready = await new Promise<string | null>((resolve) => {
-    const giveUp = setTimeout(() => resolve(null), 25000);
-    w.onerror = () => resolve(null);
-    w.onmessage = (e) => (e.data.type === 'ready' || e.data.type === 'failed') && (clearTimeout(giveUp), resolve(e.data.type === 'ready' ? e.data.delegate : null));
-    w.postMessage({ type: 'init', origin: location.origin, timeOrigin: performance.timeOrigin, model, n: nPlayers });
+// Vite's dev server hands a worker its imports unbundled, which only a module worker can run; the build bundles it
+// into the classic worker MediaPipe's loader wants (see pose.worker.ts). So: module in dev, classic in the build.
+const makeWorker = () => import.meta.env.DEV ? new Worker(new URL('./pose.worker.ts', import.meta.url), { type: 'module' }) : new Worker(new URL('./pose.worker.ts', import.meta.url));
+// Getting the tracker going (its wasm, the model, the GPU) takes seconds, so it starts the moment the page opens —
+// while the title is up — not when Start is pressed. The camera is only asked for then; the tracker is waiting.
+let early: Promise<{ w: Worker; delegate: string | null }> | null = null;
+function spawnTracker(model: string) {
+  const w = makeWorker(), bootShift = performance.now(); // worker clock → page clock, near enough for steps that take seconds
+  track.boot.worker = Math.round(bootShift);
+  w.addEventListener('message', (e) => e.data.type === 'boot' && (track.boot[e.data.step] = Math.round(e.data.ms + bootShift)));
+  return new Promise<{ w: Worker; delegate: string | null }>((resolve) => {
+    const giveUp = setTimeout(() => resolve({ w, delegate: null }), 25000);
+    w.onerror = () => resolve({ w, delegate: null });
+    w.onmessage = (e) => (e.data.type === 'ready' || e.data.type === 'failed') && (clearTimeout(giveUp), resolve({ w, delegate: e.data.type === 'ready' ? e.data.delegate : null }));
+    w.postMessage({ type: 'init', origin: location.origin, timeOrigin: performance.timeOrigin, model, n: nPlayers, probe });
   });
+}
+const canWork = () => typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap !== 'undefined' && typeof Worker !== 'undefined';
+export function warmTracker() {
+  if (sim || early || landmarker || !canWork()) return;
+  early = spawnTracker(`/models/pose_landmarker_${tuning.model}.task`);
+}
+// The fist reader is a worker of its own: building its model takes seconds of the tracker's thread, and a menu must
+// never freeze the pointer while it does. The pose worker hands it palm crops directly, over a channel.
+let fists: Worker | null = null;
+function startFists(pose: Worker) {
+  if (fists) return;
+  const w = (fists = makeWorker()), { port1, port2 } = new MessageChannel(), bootShift = performance.now();
+  w.onmessage = (e) => e.data.type === 'hand' ? gripRead(e.data) : e.data.type === 'boot' && (track.boot[e.data.step] = Math.round(e.data.ms + bootShift));
+  w.postMessage({ type: 'fists', origin: location.origin, port: port1 }, [port1]);
+  pose.postMessage({ type: 'fists', port: port2 }, [port2]);
+}
+function gripRead(m: { found: boolean; curl: number }) {
+  grip.busy = false;
+  if (!m.found) return;
+  grip.seenAt = performance.now();
+  grip.curl = m.curl;
+  grip.closed = grip.closed ? m.curl < tuning.openAt : m.curl < tuning.fistAt; // hysteresis: no flicker at the boundary
+}
+async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStreamTrack) {
+  if (!canWork()) return false;
+  const { w, delegate: ready } = await (early ?? spawnTracker(model));
   if (!ready) return w.terminate(), false;
   worker = w;
   camTrack = cam;
@@ -350,20 +409,15 @@ async function startWorker(video: HTMLVideoElement, model: string, cam: MediaStr
   w.onmessage = (e) => {
     const m = e.data;
     if (m.type === 'nostream') return void (copying = true, track.frames = 'copied');
-    if (m.type === 'hand') {
-      grip.busy = false;
-      if (!m.found) return;
-      grip.seenAt = performance.now();
-      grip.curl = m.curl;
-      grip.closed = grip.closed ? m.curl < tuning.openAt : m.curl < tuning.fistAt; // hysteresis: no flicker at the boundary
-      return;
-    }
+    if (m.type === 'hand') return gripRead(m);
     if (m.type !== 'pose') return;
+    startFists(w); // only once the tracker is running: building the hand model must not slow its first frames
     busy = false;
     if (waiting) { send(waiting); waiting = null; }
     const now = performance.now(), t = m.ts === undefined ? m.t : clock.time(m.ts, m.arrived);
     aspect = m.aspect ?? video.videoWidth / video.videoHeight;
     apply(m.landmarks, aspect, t, m.seat ?? -1);
+    listen.reading?.(t, m.seat ?? -1, m.stamp ?? -1);
     if (m.seat === 0 && strangers[0] > 20) { strangers[0] = 0; w.postMessage({ type: 'relook' }); }
     perf.fps += (1000 / (now - last) - perf.fps) * 0.1;
     track.lag += (now - t - track.lag) * 0.1;
@@ -422,7 +476,7 @@ function pairUp(on: boolean) {
   if (!on) return void partner?.postMessage({ type: 'idle', on: true });
   if (partner) return void partner.postMessage({ type: 'idle', on: false });
   if (!camTrack || typeof MediaStreamTrackProcessor !== 'function') return;
-  const w = (partner = new Worker(new URL('./pose.worker.ts', import.meta.url))), clock = frameClock();
+  const w = (partner = makeWorker()), clock = frameClock();
   let last = performance.now();
   w.onmessage = (e) => {
     const m = e.data;
@@ -434,12 +488,14 @@ function pairUp(on: boolean) {
     }
     if (m.type !== 'pose') return;
     const now = performance.now();
-    apply(m.landmarks, m.aspect, clock.time(m.ts, m.arrived), 1);
+    const t = clock.time(m.ts, m.arrived);
+    apply(m.landmarks, m.aspect, t, 1);
+    listen.reading?.(t, 1, m.stamp ?? -1);
     if (strangers[1] > 20) { strangers[1] = 0; w.postMessage({ type: 'relook' }); }
     track.fps2 += (1000 / (now - last) - track.fps2) * 0.1; track.model2 += (m.ms - track.model2) * 0.1;
     last = now;
   };
-  w.postMessage({ type: 'init', origin: location.origin, timeOrigin: performance.timeOrigin, model: '/models/pose_landmarker_lite.task', n: 1, cpu: true });
+  w.postMessage({ type: 'init', origin: location.origin, timeOrigin: performance.timeOrigin, model: '/models/pose_landmarker_lite.task', n: 1, cpu: true, probe });
 }
 
 // A square around the pointing hand's palm (1.8 shoulder-widths across: the whole hand with margin, whatever the
@@ -459,7 +515,7 @@ async function askGrip(video: HTMLVideoElement, w: Worker) {
   grip.busy = true;
   const px = Math.round(rect[2] * vw);
   const bitmap = await createImageBitmap(video, Math.round(rect[0] * vw), Math.round(rect[1] * vh), px, px, { resizeWidth: 224, resizeHeight: 224, resizeQuality: 'medium' }).catch(() => null);
-  if (bitmap) w.postMessage({ type: 'hand', bitmap }, [bitmap]); else grip.busy = false;
+  if (bitmap) (fists ?? w).postMessage({ type: 'hand', bitmap }, [bitmap]); else grip.busy = false;
 }
 
 // Fallback: the original main-thread path, for browsers where the worker route is not available.

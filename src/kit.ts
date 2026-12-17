@@ -3,7 +3,7 @@
 import type { Entity, GraphNode } from 'playcanvas';
 import { cutout, playerCount, players, sim, tuning, wantCutout } from './pose.ts';
 import { CUT } from './cut.ts';
-import { blip, say, sfx, whoosh } from './audio.ts';
+import { blip, chime, reward, riser, say, sfx, whoosh } from './audio.ts';
 import { chordEar, chordNotes, chordPrompts, type ChordState } from './chords.ts';
 import { midi, onNotes } from './midi.ts';
 import { BODY_JOINTS, H, W, bodyLook, cutoutLook, feedUnit, flat, glowLook, instanced, node, mirrorOn, refreshCutouts, ribbon, shapes, show, trailLook, type Scene, type View } from './engine.ts';
@@ -25,8 +25,8 @@ export type Hud = ((key: HudKey, text: string) => void) & {
   flash: (color: string) => void; shake: (amount?: number) => void; p: (kind: 's' | 'h', p: number, text: string) => void;
   banner: (text: string, ms?: number) => void; // a line across the middle of the stage: a twist, a power-up, "New best!"
   chord: (state: ChordState, symbol: string, note: string, left: number) => void; // the chord to play; `left` (0..1) is the time remaining
-  moves: (title: string, cells: { action: string; name: string; notes: string; state: '' | 'now' | 'go' }[], foot: string, left: number, hand: number[]) => void; // Chord Duel: the five chords of the key, the one to play now, and where it lies on the piano
-  pop: (x: number, y: number, text: string, color?: string, z?: number) => void; // a word that rises from a point in the scene and fades
+  pop: (x: number, y: number, text: string, color?: string, z?: number, size?: number) => void; // a word that rises from a point in the scene and fades (size > 1: bigger, tilted, slammed in)
+  race?: (a: number, b: number) => void; // the duel's tug of war under the clock: player 1's points against player 2's
 };
 
 // A game is a module: `build` makes the scene and returns the function to run every frame (dt in seconds, already
@@ -48,7 +48,7 @@ export function countdown(hud: Hud, t: number, length: number) {
   lastCue = cue;
   if (t < 0 || cue === 'go') say(cue); // the announcer counts you in: "3, 2, 1, go"
   else if (left === 10) say('hurry_up');
-  else if (cue && left <= 5) sfx('tick', { vol: 0.6, jitter: 0 }) || blip(1000, 0.04);
+  else if (cue && left <= 5) { sfx('tick', { vol: 0.6, jitter: 0 }) || blip(1000, 0.04); if (left === 2) riser(); }
 }
 
 // Call the returned tick(dt) once per frame: seconds into the round (negative during the countdown), or null once over.
@@ -98,10 +98,12 @@ export function chordQuest({ hud, stage, cleanup }: Pick<Game, 'hud' | 'stage' |
 }
 export const comboText = (combo: number) => (combo >= 5 ? `Combo ×${combo}` : '');
 
-// Rising pitch with the combo is the oldest trick in the book, and it works: a sample for body, a blip for the climb.
+// Rising pitch with the combo is the oldest trick in the book, and it works: a sample for body, and a chime for the climb
+// that walks up the chord the band is playing, so a streak sounds like a tune on top of the music.
 export function hitSound(family: string, combo = 0, vol = 0.8) {
+  if (reward(family, combo, vol)) return;
   sfx(family, { vol, rate: 1 + Math.min(combo, 12) * 0.03 });
-  if (combo >= 3) blip(440 * 2 ** (Math.min(combo, 24) / 12), 0.07, 'triangle', undefined, 0.06);
+  if (combo >= 3) chime(Math.min(combo, 24) - 3);
 }
 
 // The line down the middle when two play side by side.
@@ -110,19 +112,19 @@ export const divider = (scene: Scene, n: number, hex = '#3f3f46', z = 0, width =
 // Particle bursts: one instanced draw for the whole game, however many hits happen at once.
 const MAX_BITS = 240;
 export function bursts(parent: GraphNode) {
-  const mesh = instanced(parent, shapes.facets(0.11), MAX_BITS), bits = Array.from({ length: MAX_BITS }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }));
+  const mesh = instanced(parent, shapes.facets(0.11), MAX_BITS), bits = Array.from({ length: MAX_BITS }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 1 }));
   let at = 0;
-  const burst = (x: number, y: number, z: number, color: string, count = 14, speed = 6) => {
+  const burst = (x: number, y: number, z: number, color: string, count = 14, speed = 6, size = 1) => {
     for (let k = 0; k < count; k++) {
       const i = (at = (at + 1) % MAX_BITS), a = Math.random() * Math.PI * 2, v = speed * (0.4 + Math.random() * 0.6);
-      Object.assign(bits[i], { life: 0.5 + Math.random() * 0.3, x, y, z, vx: Math.cos(a) * v, vy: Math.sin(a) * v + 2, vz: (Math.random() - 0.5) * v });
+      Object.assign(bits[i], { life: 0.5 + Math.random() * 0.3, x, y, z, vx: Math.cos(a) * v, vy: Math.sin(a) * v + 2, vz: (Math.random() - 0.5) * v, size });
       mesh.paint(i, color);
     }
   };
   const update = (dt: number) => {
     bits.forEach((bit, i) => {
       if (bit.life > 0) { bit.life -= dt; bit.vy -= 12 * dt; bit.x += bit.vx * dt; bit.y += bit.vy * dt; bit.z += bit.vz * dt; }
-      mesh.place(i, bit.x, bit.y, bit.z, Math.max(0, bit.life) * 2);
+      mesh.place(i, bit.x, bit.y, bit.z, Math.max(0, bit.life) * 2 * bit.size);
     });
     mesh.commit();
   };
@@ -137,7 +139,8 @@ export type StageHand = { p: number; x: number; y: number; px: number; py: numbe
 export type HandMap = { cx: (p: number) => number; hw: number; hh: number; cy?: number };
 // `swing`: hand speed (stage units/s) that earns a whoosh the moment it is reached; 0 = silent hands.
 // `tones`: a colour per hand ([left, right]) instead of one per player — for games where which hand matters.
-export function hands(scene: Scene, n: number, map: HandMap = { cx: (p) => zoneX(n, p), hw: zoneHalf(n), hh: H / 2 }, swing = 6, tones?: string[]) {
+// `rest`: the bead's size when the hand is still (it grows with speed); a game with its own blade keeps it small.
+export function hands(scene: Scene, n: number, map: HandMap = { cx: (p) => zoneX(n, p), hw: zoneHalf(n), hh: H / 2 }, swing = 6, tones?: string[], rest = 0.95) {
   // Glass hands: a bead of light with a halo in the player's colour, and a trail that is brightest at the hand and
   // fades to nothing — light, not paint, so fast hands never hide what they are about to hit.
   const bead = shapes.quad(2, 2);
@@ -166,7 +169,7 @@ export function hands(scene: Scene, n: number, map: HandMap = { cx: (p) => zoneX
       s.x = s.px + (tx - s.px) * k;
       s.y = s.py + (ty - s.py) * k;
       cursor.setLocalPosition(s.x, s.y, 1);
-      const swell = 0.95 + Math.min(0.7, own.pace * 0.04); // a fast hand burns brighter
+      const swell = rest + Math.min(0.7, own.pace * 0.04); // a fast hand burns brighter
       cursor.setLocalScale(swell, swell, 1);
       if (was) { pts.copyWithin(2, 0, (TRAIL - 1) * 2); age.copyWithin(1, 0, TRAIL - 1); for (let k = 1; k < TRAIL; k++) age[k] += dt; }
       else for (let k = 0; k < TRAIL; k++) { pts.set([s.x, s.y], k * 2); age[k] = k ? 1 : 0; }

@@ -6,9 +6,9 @@ import {
   AppBase, AppOptions, WebglGraphicsDevice, RenderComponentSystem, CameraComponentSystem, LightComponentSystem, AnimComponentSystem,
   ContainerHandler, TextureHandler, Entity, Color, Mesh, MeshInstance, StandardMaterial, ShaderMaterial, VertexBuffer, VertexFormat, CameraFrame,
   SphereGeometry, BoxGeometry, CylinderGeometry, ConeGeometry, CapsuleGeometry, TorusGeometry, BoundingBox, Mat4, Vec3, Quat,
-  FILLMODE_NONE, RESOLUTION_AUTO, PROJECTION_ORTHOGRAPHIC, PROJECTION_PERSPECTIVE, GAMMA_SRGB, TONEMAP_LINEAR, FOG_LINEAR, FOG_NONE,
+  FILLMODE_NONE, RESOLUTION_AUTO, BLEND_NONE, PROJECTION_ORTHOGRAPHIC, PROJECTION_PERSPECTIVE, GAMMA_SRGB, TONEMAP_LINEAR, FOG_LINEAR, FOG_NONE,
   BLEND_NORMAL, CULLFACE_NONE, CULLFACE_FRONT, SEMANTIC_POSITION, SEMANTIC_ATTR12, SEMANTIC_ATTR13, TYPE_FLOAT32, BUFFER_DYNAMIC, SHADERLANGUAGE_GLSL, CHUNKAPI_2_8,
-  Texture, PIXELFORMAT_RGBA8, FILTER_LINEAR, ADDRESS_CLAMP_TO_EDGE, BLEND_ADDITIVEALPHA, SEMANTIC_TEXCOORD0,
+  Texture, ShaderChunks, PIXELFORMAT_RGBA8, FILTER_LINEAR, ADDRESS_CLAMP_TO_EDGE, BLEND_ADDITIVEALPHA, SEMANTIC_TEXCOORD0,
   type Asset, type Geometry, type Material, type ContainerResource, type GraphNode,
 } from 'playcanvas';
 import { cutout, feed, players, sim, tuning } from './pose.ts';
@@ -36,6 +36,62 @@ export const app = new AppBase(canvas);
   Object.assign(window, { __pc: app }); // DevTools handle, like __romp
 }
 
+const colors = new Map<string, Color>();
+// ---- the bend: the world curves away ahead of you ---------------------------------------------------------------------
+// Every vertex is pushed sideways and up or down by the square of how far ahead of the runner it is, so the road ahead
+// sweeps left and right and rolls over crests, things come over the horizon instead of popping in, and it costs nothing:
+// a line in the vertex shader. Patched into the engine's own transform so every lit model bends; our shaders use BENT.
+// The street also parts around the chase camera (`part`): past the runner, what stands beside the road slides outwards and what
+// hangs over it lifts, so houses, trees and arches leave the picture whole instead of filling it or being cut open by the lens.
+// A thing with its own place beside the road (a tree: its origin is out there) moves as one; a whole street in one mesh opens like a funnel.
+export const BENT = `uniform vec2 uBend; uniform vec2 uPart; vec3 bent(vec3 w, vec3 o) {
+  float d = max(0.0, -w.z - 1.0), side = smoothstep(uPart.x - 0.3, uPart.x, abs(w.x)), own = step(uPart.x, abs(o.x));
+  float s = uPart.y * smoothstep(1.3, 6.0, mix(w.z, o.z, own));
+  return w + vec3(uBend, 0.0) * d * d + mix(vec3(sign(w.x) * side * 5.0, smoothstep(3.5, 4.1, w.y) * (1.0 - side) * 5.0, 0.0), vec3(sign(o.x) * 7.0, 0.0, 0.0), own) * s; }
+  // (Sparks, confetti, glows and shades only follow the curve.)
+  vec3 bent(vec3 w) { float d = max(0.0, -w.z - 1.0); return w + vec3(uBend, 0.0) * d * d; }`;
+{
+  const chunks = ShaderChunks.get(device, SHADERLANGUAGE_GLSL), was = chunks.get('transformVS')!, at = 'vec4 posW = modelMatrix * vec4(localPos, 1.0);';
+  if (!was.includes(at)) throw Error('the engine changed: transformVS has no world position to bend');
+  chunks.set('transformVS', BENT + '\n' + was.replace(at, `${at} posW.xyz = bent(posW.xyz, modelMatrix[3].xyz);`));
+}
+const bendAt = device.scope.resolve('uBend'), bendNow = new Float32Array(2);
+export const bend = (x: number, y: number) => { bendNow[0] = x; bendNow[1] = y; bendAt.setValue(bendNow); };
+bend(0, 0);
+const partAt = device.scope.resolve('uPart'), partNow = new Float32Array(2);
+export const part = (edge: number, amount: number) => { partNow[0] = edge; partNow[1] = amount; partAt.setValue(partNow); };
+part(0, 0);
+
+// ---- a wave of light over the whole world ----------------------------------------------------------------------------
+// A ring of colour that rolls out from a point on the ground over everything lit: road, houses, trees. Off (no cost but one
+// test) until a game sets it going. x, z: where from; r: how far it has got; power: 0 = off.
+// …and a street lit by its own lamps (`lamps`): everything that takes the haze goes dark blue, then gets back warm pools from a row
+// of lamps down the middle (every `gap` metres, the nearest at `z`), a spot on each runner at x = ±`track`, and the colour of the
+// glowing road on the right. Things without fog (signs, notes, keys) keep their own light. amount 0 = off.
+const WAVE = 'uniform vec4 uWave; uniform vec3 uWaveTint; uniform vec4 uLamps; uniform vec4 uGlowRoad; uniform vec2 uLampBend;';
+{
+  const chunks = ShaderChunks.get(device, SHADERLANGUAGE_GLSL);
+  chunks.set('litUserDeclarationPS', WAVE);
+  chunks.set('litUserMainEndPS', `#if !defined(PICK_PASS) && !defined(PREPASS_PASS) && !defined(SHADOW_PASS)
+    #if (FOG != NONE)
+    if (uLamps.x > 0.0) {
+      float away = max(0.0, -vPositionW.z - 1.0); vec3 at = vec3(vPositionW.x - uLampBend.x * away * away, vPositionW.y - uLampBend.y * away * away, vPositionW.z);
+      float dz = mod(at.z - uLamps.y + uLamps.z * 0.5, uLamps.z) - uLamps.z * 0.5, dy = at.y - 1.6, side = abs(at.x) - uGlowRoad.w, over = abs(at.x - uGlowRoad.w) - 2.8;
+      float pool = exp(-at.x * at.x * 0.03 - dz * dz * 0.045 - dy * dy * 0.03), spot = exp(-side * side * 0.16 - at.z * at.z * 0.07), road = exp(-max(over, 0.0) * 0.5 - max(at.y, 0.0) * 0.22) * smoothstep(7.0, 1.0, at.z);
+      vec3 light = vec3(0.17, 0.17, 0.36) + vec3(1.5, 0.82, 0.34) * pool * uLamps.w + vec3(1.0, 0.95, 0.9) * spot * 0.95 + uGlowRoad.rgb * road * 0.9;
+      gl_FragColor.rgb *= mix(vec3(1.0), pow(mix(light, vec3(0.42, 0.30, 0.55), smoothstep(35.0, 95.0, away)), vec3(0.4545)), uLamps.x);
+      gl_FragColor.rgb += vec3(0.50, 0.27, 0.07) * pool * pool * uLamps.w * uLamps.x * (0.35 + gl_FragColor.g) * gl_FragColor.a; // grey stone would hide the warmth: add some
+    }
+    #endif
+    if (uWave.w > 0.0) { float d = length(vPositionW.xz - uWave.xy) - uWave.z; gl_FragColor.rgb += uWaveTint * uWave.w * (exp(-abs(d) * 0.45) + 0.4 * smoothstep(-22.0, 0.0, d) * step(d, 0.0)) * (0.10 + gl_FragColor.rgb * 1.1) * gl_FragColor.a; }
+  #endif`);
+}
+const waveAt = device.scope.resolve('uWave'), waveTint = device.scope.resolve('uWaveTint'), waveNow = new Float32Array(4), tintNow = new Float32Array(3);
+export const wave = (x: number, z: number, r: number, power: number, hex = '#ffffff') => { waveNow.set([x, z, r, power]); const c = new Color().fromString(hex); tintNow.set([c.r, c.g, c.b]); waveAt.setValue(waveNow); waveTint.setValue(tintNow); };
+wave(0, 0, 0, 0);
+const lampsAt = device.scope.resolve('uLamps'), roadAt = device.scope.resolve('uGlowRoad'), lampBend = device.scope.resolve('uLampBend'), lampsNow = new Float32Array(4), roadNow = new Float32Array(4);
+export const lamps = (amount: number, z = 0, gap = 15, power = 1, hex = '#000000', track = 4.2) => { lampsNow.set([amount, z, gap, power]); const c = colors.get(hex) ?? color(hex); roadNow.set([c.r ** 2.2, c.g ** 2.2, c.b ** 2.2, track]); lampsAt.setValue(lampsNow); roadAt.setValue(roadNow); lampBend.setValue(bendNow); };
+
 // Quality steps down by itself, once, for the rest of the session: if the frame rate sags, drop to 1x resolution and
 // lose the bloom. Responsiveness beats gloss — and a device that could not hold it in one game will not in the next.
 const quality = { slow: 0, last: 0 };
@@ -43,7 +99,7 @@ const pixelRatio = () => (device.maxPixelRatio = pace.lean ? 1 : Math.min(window
 pixelRatio();
 
 // ---- colour ---------------------------------------------------------------------------------------------------------
-const colors = new Map<string, Color>(), linears = new Map<string, Float32Array>();
+const linears = new Map<string, Float32Array>();
 export const color = (hex: string) => colors.get(hex) ?? (colors.set(hex, new Color().fromString(hex)), colors.get(hex)!);
 // Uniforms set straight on a mesh instance skip the material's own sRGB→linear step, so do it here (cached per colour).
 const linear = (hex: string) => {
@@ -54,7 +110,12 @@ const linear = (hex: string) => {
 
 // ---- things a round owns, freed when it ends -------------------------------------------------------------------------
 let owned: { destroy: () => void }[] = [];
-export const own = <T extends { destroy: () => void }>(thing: T) => (owned.push(thing), thing);
+// A round's mesh is shared by many things (every cart is one mesh): the engine frees a mesh as soon as the last thing
+// drawing it goes, and the next cart down the road would then draw a freed mesh and crash the frame. So the round holds
+// its own reference, and the mesh lives until the round ends.
+export const own = <T extends { destroy: () => void }>(thing: T) => (thing instanceof Mesh && thing.incRefCount(), owned.push(thing), thing);
+// Things made inside `keep` belong to nobody's round: the menus' world is built once and outlives every game.
+export const keep = <T,>(make: () => T): T => { const was = owned; owned = []; try { return make(); } finally { owned = was; } };
 
 // ---- materials ------------------------------------------------------------------------------------------------------
 type Look = { opacity?: number; twoSided?: boolean; emissive?: string; glow?: number; fog?: boolean };
@@ -106,6 +167,12 @@ export const shapes = {
   // Flat shapes face the camera (+z), unlike the engine's own plane which lies on the floor.
   quad: (w: number, h: number) => meshOf([-w / 2, -h / 2, 0, w / 2, -h / 2, 0, w / 2, h / 2, 0, -w / 2, h / 2, 0], [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], [0, 1, 2, 0, 2, 3]),
   floor: (w: number, d: number) => meshOf([-w / 2, 0, d / 2, w / 2, 0, d / 2, w / 2, 0, -d / 2, -w / 2, 0, -d / 2], [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], [0, 1, 2, 0, 2, 3]),
+  // A floor cut into `rows` strips front to back: a surface the bend can curve.
+  strip: (w: number, d: number, rows: number) => {
+    const p: number[] = [], nrm: number[] = [], idx: number[] = [];
+    for (let k = 0; k <= rows; k++) { const z = d / 2 - (k / rows) * d; p.push(-w / 2, 0, z, w / 2, 0, z); nrm.push(0, 1, 0, 0, 1, 0); if (k) idx.push(2 * k - 2, 2 * k - 1, 2 * k + 1, 2 * k - 2, 2 * k + 1, 2 * k); }
+    return meshOf(p, nrm, idx);
+  },
   circle: (r: number, segments: number) => {
     const p = [0, 0, 0], nrm = [0, 0, 1], idx: number[] = [];
     for (let k = 0; k <= segments; k++) { const a = (k / segments) * Math.PI * 2; p.push(Math.cos(a) * r, Math.sin(a) * r, 0); nrm.push(0, 0, 1); if (k) idx.push(0, k, k + 1); }
@@ -203,11 +270,16 @@ export const instantiate = async (url: string) => { const asset = await glb(url)
 // A cut model is hollow, so each mesh is drawn twice: its outside as it was, and its inside — the back faces, which
 // is what you see when you look into the cut — flat in `flesh`. That fills the cut with exactly the fruit's own
 // outline, whatever its shape and however it tumbles; no separate cap to size, place or z-fight.
-const CLIP = ['uniform vec4 uClip;', 'if (dot(vPositionW, uClip.xyz) + uClip.w < 0.0) discard;'];
-export function clippable(e: Entity, flesh: string) {
-  const inside = own(new StandardMaterial());
-  inside.useLighting = false; inside.useSkybox = false; inside.diffuse = color('#000000'); inside.emissive = color(flesh); inside.cull = CULLFACE_FRONT;
-  for (const m of [inside]) { m.shaderChunksVersion = CHUNKAPI_2_8; m.getShaderChunks(SHADERLANGUAGE_GLSL).set('litUserDeclarationPS', CLIP[0]); m.getShaderChunks(SHADERLANGUAGE_GLSL).set('litUserMainStartPS', CLIP[1]); m.update(); }
+const CLIP = [`${WAVE} uniform vec4 uClip;`, 'if (dot(vPositionW, uClip.xyz) + uClip.w < 0.0) discard;'];
+// `flesh` may instead be a material of the game's own for the inside (it must cull front faces and discard by uClip itself).
+export function clippable(e: Entity, flesh: string | Material) {
+  let inside = flesh as Material;
+  if (typeof flesh === 'string') {
+    const m = own(new StandardMaterial());
+    m.useLighting = false; m.useSkybox = false; m.diffuse = color('#000000'); m.emissive = color(flesh); m.cull = CULLFACE_FRONT;
+    m.shaderChunksVersion = CHUNKAPI_2_8; m.getShaderChunks(SHADERLANGUAGE_GLSL).set('litUserDeclarationPS', CLIP[0]); m.getShaderChunks(SHADERLANGUAGE_GLSL).set('litUserMainStartPS', CLIP[1]); m.update();
+    inside = m;
+  }
   for (const render of [...(e.findComponents('render') as unknown as { meshInstances: MeshInstance[] }[])]) {
     const lining: MeshInstance[] = [];
     for (const mi of render.meshInstances) {
@@ -244,8 +316,8 @@ const dots = () => {
     uniqueName: 'romp-dots',
     attributes: { vertex_position: SEMANTIC_POSITION, aPlace: SEMANTIC_ATTR12, aColor: SEMANTIC_ATTR13 },
     vertexGLSL: `attribute vec3 vertex_position; attribute vec4 aPlace; attribute vec4 aColor;
-      uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec4 vColor;
-      void main(void) { vColor = aColor; gl_Position = matrix_viewProjection * matrix_model * vec4(vertex_position * aPlace.w + aPlace.xyz, 1.0); }`,
+      uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec4 vColor; ${BENT}
+      void main(void) { vColor = aColor; gl_Position = matrix_viewProjection * vec4(bent((matrix_model * vec4(vertex_position * aPlace.w + aPlace.xyz, 1.0)).xyz), 1.0); }`,
     fragmentGLSL: `#include "gammaPS"
       varying vec4 vColor;
       void main(void) { gl_FragColor = vec4(gammaCorrectOutput(vColor.rgb), vColor.a); }`,
@@ -394,8 +466,8 @@ export function glowLook(hex: string, strength = 1) {
   const m = new ShaderMaterial({
     uniqueName: 'romp-glow',
     attributes: { vertex_position: SEMANTIC_POSITION },
-    vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec2 vAt;
-      void main(void) { vAt = vertex_position.xy; gl_Position = matrix_viewProjection * matrix_model * vec4(vertex_position, 1.0); }`,
+    vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec2 vAt; ${BENT}
+      void main(void) { vAt = vertex_position.xy; gl_Position = matrix_viewProjection * vec4(bent((matrix_model * vec4(vertex_position, 1.0)).xyz), 1.0); }`,
     fragmentGLSL: `#include "gammaPS"
       varying vec2 vAt; uniform vec3 uGlow; uniform float uPower;
       void main(void) { float d = length(vAt), core = smoothstep(0.3, 0.12, d), halo = pow(max(0.0, 1.0 - d), 2.0); gl_FragColor = vec4(gammaCorrectOutput(uGlow * halo + vec3(core)), (halo * 0.85 + core) * uPower); }`,
@@ -430,12 +502,23 @@ export function trailLook(hex: string) {
 // no textures to download, nothing to stream, and because it is opaque and furthest away the GPU only shades the
 // pixels nothing else covered. Kept darker and calmer than anything you have to hit — it is a wall, not a target.
 const PLACES = {
-  // Slice: a dojo wall of warm planks, a pale sun disc painted on it, lantern light from the top corners.
-  dojo: `float board = floor(uv.x * 9.0), seam = smoothstep(0.0, 0.035, abs(fract(uv.x * 9.0) - 0.5) * 2.0 - 0.93);
-    float grain = noise(vec2(uv.x * 140.0 + board * 7.0, uv.y * 3.0 + board)) * 0.5 + noise(vec2(uv.x * 40.0, uv.y * 1.5 + board * 3.0)) * 0.5;
-    vec3 c = mix(vec3(0.20, 0.10, 0.06), vec3(0.34, 0.19, 0.10), hash(vec2(board, 1.0)) * 0.6 + grain * 0.4) * (1.0 - seam * 0.55);
-    float disc = smoothstep(0.30, 0.295, length(p - vec2(0.0, 0.02))); c = mix(c, c * 1.5 + vec3(0.10, 0.05, 0.03), disc * 0.55);
-    c += vec3(1.0, 0.55, 0.2) * (0.16 / (0.3 + 6.0 * dot(p - vec2(-0.8, 0.5), p - vec2(-0.8, 0.5))) + 0.16 / (0.3 + 6.0 * dot(p - vec2(0.8, 0.5), p - vec2(0.8, 0.5)))) * (0.9 + 0.1 * sin(t * 3.0));`,
+  // Slice: a dojo wall of dark, oiled planks (uneven widths, grain, knots), two cross-battens with their nails, and the
+  // scars of a thousand cuts. Lit warm from above, dark at the edges, so every fruit and every drop of juice stands out.
+  dojo: `float bx = uv.x * 6.0 + 0.35 * sin(uv.x * 9.0); float board = floor(bx), fx = fract(bx), tone = hash(vec2(board, 3.0));
+    vec2 gq = vec2(uv.x * 70.0 + board * 13.0 + 2.5 * noise(vec2(uv.x * 6.0, uv.y * 1.3 + board)), uv.y * 2.2 + board * 7.0);
+    float grain = noise(gq) * 0.6 + noise(gq * vec2(2.3, 1.7)) * 0.4, rings = smoothstep(0.45, 0.6, abs(fract(noise(vec2(uv.x * 22.0 + board * 3.0, uv.y * 0.9 + board)) * 7.0) - 0.5));
+    vec3 c = mix(vec3(0.045, 0.016, 0.005), vec3(0.20, 0.072, 0.020), clamp(0.2 + 0.4 * tone + 0.5 * grain, 0.0, 1.0)) * (0.8 + 0.2 * rings);
+    vec2 kp = vec2(fx - hash(vec2(board, 5.0)) * 0.6 - 0.2, (uv.y - hash(vec2(board, 9.0))) * 1.6); c *= 1.0 - 0.55 * smoothstep(0.09, 0.0, length(kp)) + 0.12 * smoothstep(0.16, 0.10, length(kp)) * smoothstep(0.08, 0.10, length(kp));
+    float gap = min(fx, 1.0 - fx); c *= mix(0.12, 1.0, smoothstep(0.0, 0.025, gap)); c += vec3(0.11, 0.06, 0.03) * smoothstep(0.045, 0.02, fx) * smoothstep(0.0, 0.015, fx);
+    for (int i = 0; i < 2; i++) { float y = i == 0 ? 0.86 : 0.13, dy = uv.y - y, beam = smoothstep(0.065, 0.06, abs(dy));
+      vec3 bc = mix(vec3(0.06, 0.022, 0.007), vec3(0.17, 0.065, 0.02), noise(vec2(uv.x * 3.0, uv.y * 60.0)) * 0.6 + 0.3) * (1.0 - 0.4 * smoothstep(0.02, 0.06, -dy)) + vec3(0.12, 0.06, 0.03) * smoothstep(0.05, 0.062, dy) * beam;
+      c = mix(c * (1.0 - 0.6 * smoothstep(0.1, 0.06, abs(dy + 0.012))), bc, beam);
+      vec2 np = vec2((fract(bx) - 0.5) * 0.48, dy * 1.0); c = mix(c, vec3(0.02, 0.015, 0.01), smoothstep(0.012, 0.008, length(np)) * beam); c += vec3(0.3, 0.22, 0.15) * smoothstep(0.012, 0.0, length(np - vec2(-0.003, 0.004))) * beam; }
+    for (int i = 0; i < 9; i++) { float k = float(i); vec2 at = vec2(hash(vec2(k, 1.0)) * 3.2 - 1.6, hash(vec2(k, 2.0)) * 1.6 - 0.8), dir = vec2(cos(hash(vec2(k, 4.0)) * 3.1416), sin(hash(vec2(k, 4.0)) * 3.1416));
+      float len = 0.1 + 0.22 * hash(vec2(k, 6.0)), along = dot(p - at, dir), off = dot(p - at, vec2(-dir.y, dir.x)), w = 0.006 * (1.0 - smoothstep(0.3, 1.0, abs(along) / len)), inside = step(abs(along), len);
+      c *= 1.0 - 0.75 * smoothstep(w, w * 0.2, abs(off)) * inside; c += vec3(0.10, 0.05, 0.025) * smoothstep(w * 2.6, w, abs(off - w * 1.6)) * smoothstep(w * 0.2, w, off - w * 0.5) * inside; }
+    c *= 0.62 + 0.75 * exp(-2.2 * dot(p - vec2(0.0, 0.55), p - vec2(0.0, 0.55)) * 0.35) * (0.97 + 0.03 * sin(t * 2.0));
+    c *= 1.0 - 0.55 * smoothstep(0.6, 1.0, abs(p.y)) - 0.35 * smoothstep(1.1, 1.78, abs(p.x));`,
 
 };
 export type Place = keyof typeof PLACES;
@@ -524,7 +607,7 @@ export function sky(scene: Scene, night: boolean, horizon: number, view: View, d
     vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec2 vUv;
       void main(void) { vUv = vertex_position.xy + 0.5; gl_Position = matrix_viewProjection * matrix_model * vec4(vertex_position, 1.0); }`,
     fragmentGLSL: `#include "gammaPS"
-      varying vec2 vUv; uniform float uTime; uniform float uDrive;
+      varying vec2 vUv; uniform float uTime; uniform float uDrive; uniform vec4 uLamps;
       float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 q) { vec2 i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
       float fbm(vec2 q) { return noise(q) * 0.5 + noise(q * 2.0 + 3.1) * 0.3 + noise(q * 4.0 + 1.7) * 0.2; }
@@ -533,11 +616,12 @@ export function sky(scene: Scene, night: boolean, horizon: number, view: View, d
         ${night ? `c = mix(vec3(0.16, 0.10, 0.36), vec3(0.02, 0.02, 0.09), pow(up, 0.6));
         vec2 sg = vUv * vec2(220.0, 124.0); c += step(0.992, hash(floor(sg))) * smoothstep(0.5, 0.1, length(fract(sg) - 0.5)) * (0.6 + 0.4 * sin(t * 2.0 + hash(floor(sg)) * 50.0)) * smoothstep(0.05, 0.4, up);
         vec2 mo = vec2(x - 1.35, vUv.y - 0.86); c += vec3(1.0, 0.97, 0.85) * (smoothstep(0.052, 0.046, length(mo)) + 0.10 / (1.0 + 300.0 * dot(mo, mo)));
+        vec3 city = vec3(0.85, 0.25, 0.6) * 0.22 * exp(-up * 9.0); c += city * uLamps.x * 1.6; // lit by lamps: the towers stand dark against the glow
         for (int i = 0; i < 2; i++) { float k = float(i), sx = x * (7.0 + k * 5.0) + uDrive * (0.004 + k * 0.004) + k * 3.3, id = floor(sx), top = h + (0.05 + 0.13 * hash(vec2(id, k))) * (1.0 - k * 0.35);
-          float body = step(vUv.y, top) * step(0.08, fract(sx)) * step(h - 0.02, vUv.y); vec2 wq = vec2(fract(sx) * 5.0, (vUv.y - h) * 90.0);
-          float lit = step(0.55, hash(floor(wq) + id * 7.0)) * step(0.25, fract(wq.x)) * step(0.3, fract(wq.y));
-          c = mix(c, mix(vec3(0.05, 0.04, 0.14), vec3(0.09, 0.07, 0.22), k) + vec3(1.0, 0.8, 0.4) * lit * 0.55, body); }
-        c += vec3(0.85, 0.25, 0.6) * 0.22 * exp(-up * 9.0);` : `c = mix(vec3(${P.low}), vec3(${P.high}), pow(up, 0.7));
+          float body = step(vUv.y, top) * step(0.08, fract(sx)) * step(h - 0.02 - 0.2 * uLamps.x, vUv.y); vec2 wq = vec2(fract(sx) * 5.0, (vUv.y - h) * 90.0);
+          float lit = step(0.55, hash(floor(wq) + id * 7.0)) * step(0.25, fract(wq.x)) * step(0.3, fract(wq.y)) * step(h - 0.02, vUv.y);
+          c = mix(c, mix(vec3(0.05, 0.04, 0.14), vec3(0.09, 0.07, 0.22), k) + vec3(1.0, 0.8, 0.4) * lit * mix(0.55, 0.3 * step(0.35, hash(floor(wq) * 1.7 + id)), uLamps.x), body); }
+        c += city * (1.0 - uLamps.x);` : `c = mix(vec3(${P.low}), vec3(${P.high}), pow(up, 0.7));
         vec2 sn = vec2(x, vUv.y) - vec2(${P.sunAt}); c += vec3(${P.sun}) * (smoothstep(0.06, 0.052, length(sn)) + 0.18 / (1.0 + 60.0 * dot(sn, sn)));
         float cl = smoothstep(0.50, 0.78, fbm(vec2(x * 2.2 + t * 0.012 + uDrive * 0.0006, vUv.y * 7.0))) * smoothstep(0.08, 0.35, up) * (1.0 - smoothstep(0.75, 1.0, up)); c = mix(c, vec3(${P.cloud}), cl * 0.9);
         float far = h + 0.030 + 0.028 * sin(x * 4.0 + uDrive * 0.002 + 1.0) + 0.014 * sin(x * 11.0 + uDrive * 0.004), nearH = h + 0.008 + 0.022 * sin(x * 2.6 + uDrive * 0.004 + 4.0) + 0.008 * sin(x * 17.0);
@@ -556,33 +640,39 @@ export function sky(scene: Scene, night: boolean, horizon: number, view: View, d
 // city, paved in slabs), the road is asphalt with two dashed lane lines, solid edges and a kerb; everything scrolls with
 // uDrive (distance travelled), lines stay crisp into the distance, and it fades into the fog colour like the rest.
 export function ground(scene: Scene, o: { tracks: number[]; lane: number; city: boolean; fog: string; fogFrom: number; fogTo: number; size: [number, number]; z: number; y?: number }) { // tracks: [] = no road, just ground
-  const m = own(new ShaderMaterial({
-    uniqueName: `romp-ground-${o.city ? 'city' : 'park'}`,
-    attributes: { vertex_position: SEMANTIC_POSITION },
-    vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_view; uniform mat4 matrix_viewProjection; varying vec3 vW; varying float vDepth;
-      void main(void) { vec4 w = matrix_model * vec4(vertex_position, 1.0); vW = w.xyz; vDepth = -(matrix_view * w).z; gl_Position = matrix_viewProjection * w; }`,
-    fragmentGLSL: `#include "gammaPS"
-      varying vec3 vW; varying float vDepth; uniform float uDrive; uniform vec3 uFog; uniform vec2 uFogRange; uniform vec2 uTracks; uniform float uLane;
-      float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 q) { vec2 i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
-      void main(void) {
-        float z = vW.z - uDrive, soft = 0.012 + vDepth * 0.0035, dx = min(abs(vW.x - uTracks.x), abs(vW.x - uTracks.y)), half_ = uLane * 1.65;
-        ${o.city ? `vec2 slab = vec2(vW.x, z) / 2.2; float joint = smoothstep(0.0, soft * 1.5, min(fract(slab.x), fract(slab.y))); vec3 c = mix(vec3(0.10, 0.10, 0.13), vec3(0.20, 0.20, 0.25) + 0.03 * hash(floor(slab)), joint);`
-                 : `float band = step(0.5, fract(z / 9.0)); vec3 c = mix(vec3(0.20, 0.42, 0.10), vec3(0.26, 0.50, 0.13), band) * (0.86 + 0.28 * noise(vec2(vW.x, z) * 1.7)); c = mix(c, vec3(0.30, 0.56, 0.16), smoothstep(0.62, 0.9, noise(vec2(vW.x, z) * 0.35)) * 0.5);`}
+  // A lit material, so it takes the sun, the sky and the shadows of everything standing on it; only its colour is
+  // painted here, from where each pixel is in the (un-bent) world. The engine's own fog fades it into the haze.
+  const m = own(new StandardMaterial());
+  m.useMetalness = false; m.specular = color('#000000'); m.gloss = 0; m.useSkybox = false; m.diffuse = color('#ffffff');
+  m.shaderChunksVersion = CHUNKAPI_2_8;
+  m.getShaderChunks(SHADERLANGUAGE_GLSL).set('diffusePS', `uniform float uDrive; uniform vec2 uTracks; uniform float uLane; uniform vec2 uBend;
+      float gHash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
+      float gNoise(vec2 q) { vec2 i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f); return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + vec2(1.0, 1.0)), f.x), f.y); }
+      void getAlbedo() {
+        float ahead = max(0.0, -vPositionW.z - 1.0); vec2 vW = vec2(vPositionW.x - uBend.x * ahead * ahead, vPositionW.z); // undo the bend: the pattern is laid on the flat world
+        float z = vW.y - uDrive, dx = min(abs(vW.x - uTracks.x), abs(vW.x - uTracks.y)), soft = 0.01 + fwidth(dx) * 1.2, half_ = uLane * 1.65;
+        ${o.city ? `vec2 slab = vec2(vW.x, z) / 2.2; float joint = smoothstep(0.0, soft * 1.5, min(fract(slab.x), fract(slab.y))); vec3 c = mix(vec3(0.10, 0.10, 0.13), vec3(0.20, 0.20, 0.25) + 0.03 * gHash(floor(slab)), joint);`
+                 : `float band = step(0.5, fract(z / 9.0)); vec3 c = mix(vec3(0.20, 0.46, 0.08), vec3(0.27, 0.55, 0.11), band) * (0.86 + 0.28 * gNoise(vec2(vW.x, z) * 1.7)); c = mix(c, vec3(0.32, 0.60, 0.14), smoothstep(0.62, 0.9, gNoise(vec2(vW.x, z) * 0.35)) * 0.5);`}
         float onRoad = smoothstep(half_ + soft, half_ - soft, dx), kerb = smoothstep(half_ + 0.34 + soft, half_ + 0.34 - soft, dx) * (1.0 - onRoad);
-        vec3 kerbC = mix(vec3(0.85, 0.16, 0.16), vec3(0.95), step(0.5, fract(z / 2.4))); c = mix(c, ${o.city ? 'kerbC' : 'vec3(0.62, 0.55, 0.42)'}, kerb);
-        vec3 road = ${o.city ? 'vec3(0.13, 0.13, 0.16)' : 'vec3(0.50, 0.47, 0.44)'} * (0.88 + 0.2 * noise(vec2(vW.x * 6.0, z * 1.5))) ;
+        vec3 kerbC = mix(vec3(0.85, 0.16, 0.16), vec3(0.95), step(0.5, fract(z / 2.4))); c = mix(c, ${o.city ? 'kerbC' : 'vec3(0.80, 0.72, 0.56)'}, kerb);
+        vec3 road = ${o.city ? 'vec3(0.13, 0.13, 0.16)' : 'vec3(0.30, 0.31, 0.50)'} * (0.9 + 0.16 * gNoise(vec2(vW.x * 6.0, z * 1.5))) * mix(0.72, 1.0, smoothstep(half_, half_ - 0.9, dx));
         float edge = smoothstep(0.07 + soft, 0.07 - soft, abs(dx - (half_ - 0.22))), dash = smoothstep(0.06 + soft, 0.06 - soft, abs(dx - uLane * 0.5)) * step(0.45, fract(z / 5.2));
         road = mix(road, vec3(0.96), max(edge, dash) * 0.92);
-        c = mix(c, road, onRoad);
-        c = mix(c, uFog, clamp((vDepth - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0));
-        gl_FragColor = vec4(gammaCorrectOutput(c), 1.0);
-      }`,
-  }));
-  m.setParameter('uDrive', 0); m.setParameter('uFog', linear(o.fog)); m.setParameter('uFogRange', [o.fogFrom, o.fogTo]); m.setParameter('uTracks', o.tracks.length ? [o.tracks[0], o.tracks[o.tracks.length - 1]] : [9999, 9999]); m.setParameter('uLane', o.lane);
+        dAlbedo = mix(c, road, onRoad);
+      }`);
+  m.setParameter('uDrive', 0); m.setParameter('uTracks', o.tracks.length ? [o.tracks[0], o.tracks[o.tracks.length - 1]] : [9999, 9999]); m.setParameter('uLane', o.lane);
   m.update();
-  node(scene.root, shapes.floor(o.size[0], o.size[1]), m, [0, o.y ?? 0, o.z]);
+  const e = node(scene.root, shapes.strip(o.size[0], o.size[1], 96), m, [0, o.y ?? 0, o.z]); // cut across in strips, so it can bend
+  e.render!.receiveShadows = true;
   return { drive: (v: number) => m.setParameter('uDrive', v) };
+}
+
+// Turn on cast (and received) shadows for everything solid under `e`; glows, halos and shades stay out of it.
+export function solid(e: GraphNode, receive = true) {
+  for (const r of (e as Entity).findComponents('render') as unknown as { castShadows: boolean; receiveShadows: boolean; meshInstances: MeshInstance[] }[]) {
+    if (r.meshInstances.some((mi) => !(mi.material instanceof StandardMaterial) || mi.material.blendType !== BLEND_NONE)) continue;
+    r.castShadows = true; r.receiveShadows = receive;
+  }
 }
 
 // A clearing in the woods, for games that are played on the stage's flat plane (so hands, figures and popups all
@@ -609,8 +699,8 @@ export function shade() {
   const m = new ShaderMaterial({
     uniqueName: 'romp-shade',
     attributes: { vertex_position: SEMANTIC_POSITION },
-    vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec2 vAt;
-      void main(void) { vAt = vertex_position.xz; gl_Position = matrix_viewProjection * matrix_model * vec4(vertex_position, 1.0); }`,
+    vertexGLSL: `attribute vec3 vertex_position; uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; varying vec2 vAt; ${BENT}
+      void main(void) { vAt = vertex_position.xz; gl_Position = matrix_viewProjection * vec4(bent((matrix_model * vec4(vertex_position, 1.0)).xyz), 1.0); }`,
     fragmentGLSL: `varying vec2 vAt; uniform float uShade; void main(void) { gl_FragColor = vec4(0.0, 0.0, 0.0, smoothstep(0.5, 0.1, length(vAt)) * uShade); }`,
   });
   m.blendType = BLEND_NORMAL; m.depthWrite = false; m.setParameter('uShade', 0.42); m.update();
@@ -688,6 +778,7 @@ export function begin(view?: View): Scene {
   root.addChild(sun);
   app.scene.ambientLight = new Color(0.45, 0.45, 0.45);
   app.scene.fog.type = FOG_NONE;
+  bend(0, 0); part(0, 0); wave(0, 0, 0, 0); lamps(0);
   app.root.addChild(root);
   const cleanups: (() => void)[] = [];
   live = { root, t: 0, warm: 0, hidden: [], cleanups };
@@ -729,6 +820,7 @@ export function end() {
   owned = [];
   live = null;
   app.scene.fog.type = FOG_NONE;
+  bend(0, 0); part(0, 0); wave(0, 0, 0, 0); lamps(0);
   app.autoRender = false;
   canvas.style.visibility = '';
 }

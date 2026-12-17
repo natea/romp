@@ -32,8 +32,8 @@ To play:
 2. Choose **🎹 Duel** on the home screen, then **Chord Duel**.
 3. Each player picks what to practise, a key, and how fast the track is when they run. Beginners can start with single notes
    in C.
-4. Press **Play**. The strip under the pianist's score shows what to play next, and the keys to press light up on the piano
-   across the top.
+4. Press **Play**. The pianist's road becomes a note highway with a piano at the front: cubes with the notes to play come
+   down it, out of the gap to run through, and land on the keys at the moment to play them.
 
 What moves the runner, in the key of C:
 

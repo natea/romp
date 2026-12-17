@@ -2,162 +2,115 @@
 // duck the beams, dodge the crate stacks, sweep up coins, grab power-ups. Forest on the early stages, city later.
 // Chord Duel: the second runner is driven by the MIDI piano, one chord for each move (the rules are in duel.ts).
 // Two runners side by side share one obstacle sequence, so together-play is a fair race. Lean + vertical only: compact.
-import type { AnimTrack, Asset, ContainerResource, Entity, MeshInstance, StandardMaterial } from 'playcanvas';
-import { isAir, isLow, players, sim, tuning, type Player } from '../pose.ts';
+import type { Entity } from 'playcanvas';
+import { isAir, isLow, players, probe, tuning } from '../pose.ts';
 import { hardness } from '../meta.ts';
-import { ACTIONS, DUEL_ROUND, KEYS, LANE_OF, READY, SIZES, course, cueOf, earOf, gapOf, points, puppet, speedOf, type Action, type Row } from '../duel.ts';
+import { ACTIONS, DUEL_ROUND, KEYS, beatClock, beatsOf, LANE_OF, SIZES, course, cueOf, earOf, gapOf, points, puppet, speedOf, type Action, type Row } from '../duel.ts';
+import { APART, LEAD, highway, type Coming } from '../highway.ts';
 import { midi, onNotes } from '../midi.ts';
-import { boundsOf, color, fitted, flat, glowLook, ground, instanced, instantiate, lit, node, own, shade, shapes, show, sky, type View } from '../engine.ts';
-import { PLAYER_COLORS, bursts as makeBursts, chordQuest, hitSound, hitStop, music, round, say, scoreHud, sfx, type Game } from '../kit.ts';
+import { pitch } from '../chords.ts';
+import { node, type View } from '../engine.ts';
+import { FAR, LANE, makeWorld, type Kind } from '../world.ts';
+import { audio, chordQuest, hitSound, music, round, say, scoreHud, sfx, type Game } from '../kit.ts';
+import { cast, view, type Body } from '../runner.ts'; // the runners themselves, the camera and every effect
+export { view };
+// In Chord Duel the camera stands a little further back and higher, so the musician's piano fits in front of their runner.
+const DUEL_CAM = { x: 0.35, y: 4.6, z: 10.6, look: 0.35 }, DUEL_VIEW: View = { ...view, position: [DUEL_CAM.x, DUEL_CAM.y, DUEL_CAM.z], lookAt: [DUEL_CAM.x, DUEL_CAM.look, -12] };
 
-const ROUND = 75, FAR = -70, LANE = 1.7, WINDOW = 1.1, POWER_TIME = 8, DEG = 180 / Math.PI;
-const A = '/assets/kit/', C = '/assets/city/';
-const FOREST = { sky: '#7dd3fc', ground: '#3f6212', road: '#a8a29e', props: [A + 'tree.glb', A + 'tree-pine.glb', A + 'rocks.glb', A + 'tree.glb', A + 'mushrooms.glb', A + 'tree-pine.glb'], size: [4.5, 5.5, 1.6, 5, 1.2, 6] };
-const CITY = { sky: '#1e1b4b', ground: '#27272a', road: '#3f3f46', props: ['a', 'c', 'e', 'skyscraper-a', 'g', 'skyscraper-b'].map((b) => `${C}building-${b}.glb`), size: [7, 8, 7, 14, 8, 16] };
-
-type Kind = 'barrels' | 'beam' | 'crates' | 'coins' | 'magnet' | 'shield' | 'double';
+const ROUND = 75, WINDOW = 1.1, POWER_TIME = 8, DEG = 180 / Math.PI;
 // `obj` moves down the track; `parts` are what is inside it (the five coins of a row, or the one power-up that spins).
-type Thing = { live: boolean; kind: Kind; lanes: number[]; z: number; cleared: boolean; taken: boolean[]; obj: Entity; parts: Entity[]; row?: Row };
+type Thing = { live: boolean; kind: Kind; lanes: number[]; z: number; cleared: boolean; taken: boolean[]; obj: Entity; parts: Entity[]; row?: Row; at?: number }; // `at`: in a duel, when it arrives, by the duel's clock
 const HINT: Partial<Record<Kind, string>> = { barrels: 'Jump!', beam: 'Duck!', crates: 'Change lane!' };
-
-export const view: View = { position: [0, 4.4, 8.5], fov: 55, near: 0.1, far: 140, lookAt: [0, 1.6, -12] };
 
 export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scene, cleanup }: Game) {
   // In a duel the second track's runner has no body in front of the camera: chords move it (see `ghost` below).
-  const n = duel ? 2 : bodies, ghost: Pick<Player, 'present' | 'lift' | 'liftV' | 'steer'> = { present: true, lift: 0, liftV: 0, steer: 0 };
-  const hard = hardness(stage), theme = stage >= 3 ? CITY : FOREST;
+  const n = duel ? 2 : bodies, ghost: Body = { present: true, lift: 0, liftV: 0, steer: 0 };
+  const hard = hardness(stage);
   const trackX = (p: number) => (n === 1 ? 0 : (p - 0.5) * 8.4);
-  // The world: a real sky behind (sun, clouds and hills — or stars, a moon and a lit skyline for the city stages), a
-  // ground drawn in one shader (mown grass or paving, asphalt, lane lines, kerbs), and haze the colour of the horizon.
-  const night = theme === CITY, haze = night ? '#2b1a5c' : '#cfe8f5', tracks = Array.from({ length: n }, (_, p) => trackX(p));
-  scene.sky(haze); scene.fog(haze, 34, 80); scene.ambient(night ? '#aab4ff' : '#fff6e5', night ? 0.6 : 0.85);
-  const heaven = sky(scene, night, 0.63, view), earth = ground(scene, { tracks, lane: LANE, city: night, fog: haze, fogFrom: 34, fogTo: 80, size: [220, -FAR + 60], z: FAR / 2 - 5 });
-
-  // Models: every instance is a clone of one fitted original.
-  const N = '/assets/nature/', small = night ? [C + 'detail-parasol-a.glb', C + 'detail-parasol-b.glb', A + 'flag.glb', A + 'crate.glb', A + 'barrel.glb', A + 'fence-straight.glb'] : [N + 'plant_bush.glb', N + 'flower_redA.glb', N + 'grass_large.glb', N + 'plant_bushLarge.glb', N + 'flower_yellowA.glb', N + 'stump_round.glb', N + 'rock_largeA.glb', N + 'flower_purpleA.glb', N + 'log_stack.glb', N + 'mushroom_redGroup.glb', N + 'fence_simple.glb', N + 'sign.glb'];
-  const smallSize = night ? [2.2, 2.2, 2.4, 1.2, 1.2, 1.8] : [1.5, 0.8, 0.9, 2.2, 0.8, 1.0, 1.6, 0.8, 1.8, 0.9, 1.6, 1.4];
-  const distant = night ? [C + 'low-detail-building-a.glb', C + 'low-detail-building-c.glb', C + 'low-detail-building-e.glb', C + 'low-detail-building-wide-a.glb'] : [N + 'tree_oak.glb', N + 'tree_fat.glb', N + 'tree_detailed.glb', N + 'tree_pineTallA.glb'];
-  const [barrel, crate, coin, star, heart, props, robots, nearProps, farProps] = await Promise.all([
-    fitted(A + 'barrel.glb', 1.35, true), fitted(A + 'crate-strong.glb', 1.6, true), fitted(A + 'coin-gold.glb', 0.8), fitted(A + 'star.glb', 1.2), fitted(A + 'heart.glb', 1.2),
-    Promise.all(theme.props.map((url, i) => fitted(url, theme.size[i], true))), Promise.all(Array.from({ length: n }, () => instantiate('/assets/robot.glb'))),
-    Promise.all(small.map((url, i) => fitted(url, smallSize[i], true))), Promise.all(distant.map((url, i) => fitted(url, night ? 15 + i * 3 : 9 + i * 1.5, true))),
-  ]);
-
+  // The places, obstacles and coins are in world.ts; this file is the runners and the rules.
   const root = node(scene.root);
-  const dark = shade(), gold = glowLook('#fde047', 0.75), glowQuad = shapes.quad(2, 2);
-  const glow = (hex: string) => lit(hex, { emissive: hex, glow: 1.5 });
-  // Built once and shared by every beam and magnet that ever spawns — nothing is allocated on the GPU mid-run.
-  const barMesh = shapes.box(LANE * 3.4, 0.5, 0.5), postMesh = shapes.box(0.3, 2.7, 0.3), ringMesh = shapes.arch(0.5, 0.16);
-  const barLook = glow('#22d3ee'), postLook = lit('#52525b'), ringLook = glow('#ef4444');
-  const put = (group: Entity, template: Entity, x: number, y: number, z: number) => { const e = template.clone() as Entity; e.setLocalPosition(x, y, z); group.addChild(e); return e; };
-  const build: Record<Kind, (group: Entity, lanes: number[]) => Entity[]> = {
-    barrels: (g) => { node(g, dark.mesh, dark.look, [0, 0.03, 0]).setLocalScale(LANE * 3.4, 1, 1.9); return [-1, 0, 1].map((l) => put(g, barrel, l * LANE, 0, 0)); },
-    beam: (g) => [node(g, barMesh, barLook, [0, 2.45, 0]), ...[-1, 1].map((s) => node(g, postMesh, postLook, [s * LANE * 1.7, 1.35, 0]))],
-    crates: (g, lanes) => lanes.flatMap((l) => { node(g, dark.mesh, dark.look, [l * LANE, 0.03, 0]).setLocalScale(2.3, 1, 2.3); return [0, 1.6].map((y) => put(g, crate, l * LANE, y, 0)); }),
-    coins: (g, lanes) => Array.from({ length: 5 }, (_, k) => { const c = put(g, coin, lanes[0] * LANE, 1.1, -k * 1.7); node(c, glowQuad, gold, [0, 0, -0.1]).setLocalScale(0.9, 0.9, 1); return c; }),
-    magnet: (g, lanes) => [node(g, ringMesh, ringLook, [lanes[0] * LANE, 1.3, 0])],
-    shield: (g, lanes) => { node(g, glowQuad, gold, [lanes[0] * LANE, 1.3, -0.2]).setLocalScale(1.7, 1.7, 1); return [put(g, heart, lanes[0] * LANE, 1.3, 0)]; },
-    double: (g, lanes) => { node(g, glowQuad, gold, [lanes[0] * LANE, 1.3, -0.2]).setLocalScale(1.7, 1.7, 1); return [put(g, star, lanes[0] * LANE, 1.3, 0)]; },
-  };
-  // One of each, hidden: the stage warms up whatever is in the scene before "Go", so the first barrel costs nothing.
-  (Object.keys(build) as Kind[]).forEach((kind) => { const g = node(root); build[kind](g, [0]); g.enabled = false; });
-  // Scenery: a conveyor of props down both sides, recycled to the far end as they pass the camera.
-  const edge = (n === 1 ? 0 : 4.2) + LANE * 1.65 + 0.6, span = -FAR + 12;
-  const row = (count: number, pick: (i: number) => Entity, x: (i: number, side: number) => number) => Array.from({ length: count }, (_, i) => {
-    const side = i % 2 ? 1 : -1, px = side * x(i, side), z = FAR + ((i + Math.random() * 0.6) / count) * span, e = put(root, pick(i), px, 0, z);
-    e.setLocalEulerAngles(0, Math.random() * 360, 0);
-    return { e, x: px, z };
-  });
-  // Three depths of scenery, so the world has a front, a middle and a back: small things right by the kerb (they
-  // whip past — that is where speed is felt), the trees or buildings behind them, and big far ones that barely move.
-  const scenery = [
-    ...row(44, (i) => nearProps[i % nearProps.length], () => edge + 0.4 + Math.random() * 2.2),
-    ...row(28, (i) => props[i % 6], (i) => edge + 3.2 + theme.size[i % 6] * 0.45 + Math.random() * 3),
-    ...row(16, (i) => farProps[i % farProps.length], () => edge + (night ? 24 : 12) + Math.random() * 10),
-  ];
-  // Air rushing past: faint streaks, out at the sides only (never across the road you are reading), once you are really moving.
-  const STREAKS = 26, air = instanced(scene.root, shapes.quad(0.02, 1), STREAKS, 0.5), wind = Array.from({ length: STREAKS }, (_, i) => { air.paint(i, '#ffffff'); return { x: (i % 2 ? -1 : 1) * (4 + Math.random() * 8), y: 0.6 + Math.random() * 6, z: FAR * Math.random() }; });
-
-  // Runners: a skinned model each, with its own animation state. Running loops; Jump and Sitting are held poses we blend into.
-  const bubbleMesh = shapes.sphere(1.5, 16), bubbleLook = flat('#f472b6', { opacity: 0.25 });
-  const runners = robots.map(({ entity: model, asset }, p) => {
-    const holder = node(scene.root), meshes = (model.findComponents('render') as unknown as { meshInstances: MeshInstance[] }[]).flatMap((r) => r.meshInstances);
-    const k = 2.1 / (boundsOf(model).halfExtents.y * 2); // every robot is 2.1 tall
-    model.setLocalScale(k, k, k);
-    model.setLocalEulerAngles(0, 180, 0); // face up the track, away from the camera
-    const paints = new Map<StandardMaterial, StandardMaterial>();
-    for (const mi of meshes) {
-      const was = mi.material as StandardMaterial;
-      if (was.name !== 'Main') continue;
-      if (!paints.has(was)) { const m = own(was.clone()); m.diffuse = color(PLAYER_COLORS[p]); m.update(); paints.set(was, m); }
-      mi.material = paints.get(was)!;
-    }
-    holder.addChild(model);
-    model.addComponent('anim', { activate: true });
-    const anim = model.anim!;
-    anim.loadStateGraph({
-      layers: [{ name: 'base', states: [{ name: 'START' }, { name: 'Running', speed: 1, loop: true }, { name: 'Jump', speed: 1, loop: false }, { name: 'Sitting', speed: 1, loop: false }], transitions: [{ from: 'START', to: 'Running', time: 0, priority: 0 }] }],
-      parameters: {},
-    });
-    for (const name of ['Running', 'Jump', 'Sitting']) anim.assignAnimation(name, (asset.resource as ContainerResource & { animations: Asset[] }).animations.map((a) => a.resource as AnimTrack).find((track) => track.name === name)!);
-    const bubble = node(holder, bubbleMesh, bubbleLook, [0, 1.1, 0]), shadow = node(scene.root, dark.mesh, dark.look, [0, 0.04, 0]);
-    return { holder, anim, bubble, shadow, paints, now: 'Running', x: 0 };
-  });
-  const things: Thing[][] = Array.from({ length: n }, () => []), look = { x: 0, y: 0 };
+  const [{ build, world }, crew] = await Promise.all([makeWorld({ scene, root, n, stage, trackX, view: duel ? DUEL_VIEW : view, horizon: duel ? 0.683 : undefined }), cast(scene, hud, { n, lane: LANE, far: FAR, trackX, high: duel ? 2.4 : 3.2 })]);
+  const things: Thing[][] = Array.from({ length: n }, () => []), { runners } = crew;
 
   const length = duel ? DUEL_ROUND : ROUND;
-  const bursts = makeBursts(scene.root), chords = duel ? null : chordQuest({ hud, stage, cleanup }, length, 50);
-  const g = { dist: 0, nextRow: 30, row: 0, step: 0, scores: [0, 0], combo: [0, 0], hurt: [0, 0], magnet: [0, 0], double: [0, 0], shield: [false, false], said: [{ text: '', until: 0 }, { text: '', until: 0 }] };
+  const chords = duel ? null : chordQuest({ hud, stage, cleanup }, length, 50);
+  const road = duel ? highway(scene, { x: trackX(1), lane: LANE, skill: duel.skill, roam: duel.roam, key: duel.level }) : null;
+  const g = { dist: 0, nextRow: 30, row: 0, scores: [0, 0], combo: [0, 0], magnet: [0, 0], double: [0, 0], shield: [false, false], said: [{ text: '', until: 0 }, { text: '', until: 0 }] };
   const tick = round(hud, length, () => {
     music.stop();
     if (duel) onEnd(d.scores, [[`Cleared ${d.cleared} of ${d.faced}`], [`${way.c.right} of ${way.c.asked} at the piano`, duel.roam || skill === 1 ? `Reached ${stepName()}` : ''].filter(Boolean)]);
     else onEnd(g.scores.slice(0, n).map(Math.round), g.scores.slice(0, n).map(() => [chords!.note()].filter(Boolean)));
   });
-  music.start('run', undefined, duel ? 0.2 : 0.3); // in a duel only the drums: the harmony is the musician's
+  const beatZero = audio().currentTime + 0.1;
+  music.start(duel ? 'duel' : 'run', beatZero, 0.3); // in a duel the band follows the musician: their notes choose its chords
 
   // ---- Chord Duel ----
   const skill = duel?.skill ?? 0, way = course(duel?.level ?? 0, skill, duel?.roam), ear = earOf(skill), hands = puppet();
-  const d = { scores: [0, 0], row: [0, 0], cleared: 0, faced: 0, next: 0, key: way.c.key, size: 0, steps: 0 };
+  const d = { scores: [0, 0], row: [0, 0], cleared: 0, faced: 0, next: -1, key: way.c.key, size: 0, steps: 0, time: 0, lead: -1 };
+  // The road and the band keep one time: every obstacle arrives on a beat, and so do the notes on the keys (LEAD is whole beats).
+  const beat = music.beat, clock = beatClock(beat), heardBeat = () => { const c = audio(); return c.state === 'running' ? c.currentTime - Math.min(0.3, c.outputLatency || c.baseLatency || 0) - beatZero : null; };
+  let pace = speedOf(0) * hard, moved = 0;
+  let dt0 = 0, kicked = 0, cueNow = { row: undefined as Row | undefined, action: 'home' as Action, due: 9, notes: [] as number[], apart: 0, done: false };
   const cue = (action: Action, row: Pick<Row, 'key' | 'size'> = way.upcoming()[0] ?? d) => cueOf(skill, row.key, row.size, action);
   const stepName = () => (skill === 1 ? `${SIZES[d.size].toLowerCase()} in ${KEYS[d.key].home}` : `the key of ${KEYS[d.key].home}`);
   if (duel) cleanup(onNotes(() => ear.keys(ACTIONS.map((a) => cue(a).want), midi.held, performance.now())));
-  if (sim) Object.assign(window, { __run: { things, way, d, g, ghost, hands, runners } }); // test hook, as in slice.ts
+  if (probe) Object.assign(window, { __run: { things, way, d, g, ghost, hands, runners, clock: clock.c, cue: () => cueNow } }); // test hook, as in slice.ts; `cue`: what the musician should play now, and in how many seconds
   const duelTick = (t: number) => {
+    d.time = t;
     // Whatever is played is done, there and then, whether or not it is what the track asks for.
     const heard = ear.heard(performance.now());
-    if (heard >= 0) { hands.act(ACTIONS[heard], t); ear.forget(); }
+    let played: Action | undefined;
+    if (heard >= 0) { played = ACTIONS[heard]; hands.act(played, t); ear.forget(); }
     const height = hands.height(t, midi.held.size > 0);
     ghost.present = midi.name !== ''; ghost.steer = hands.b.lane;
     ghost.lift = height > 0 ? height * tuning.jump * 3 : height * -tuning.crouch * 1.8;
     // Nothing is sent that could not arrive before the end. Sending starts in the countdown, so the first note is up early.
-    const speed = speedOf(d.steps) * hard;
-    if (t >= d.next - 2 && t < length - -FAR / speed - 1) {
+    // Speeding up is eased in, and what is already on the road keeps its moment: it is drawn where it has to be to arrive on its beat.
+    pace += Math.max(-dt0, Math.min(dt0, speedOf(d.steps) * hard - pace));
+    const speed = pace; moved = clock.tick(dt0, heardBeat()) * speed;
+    const now0 = clock.c.at; for (const list of things) for (const th of list) if (th.at !== undefined) th.z = (now0 - th.at) * speed;
+    if (d.next < 0 && t >= -2) d.next = Math.ceil((now0 - FAR / speed) / beat / 4) * beat * 4; // the first one comes on the first beat of a bar
+    if (d.next >= 0 && (now0 - d.next) * speed >= FAR && t + d.next - now0 < length - 1) {
       const row = way.send(), open = LANE_OF[row.action];
       const kind: Kind = row.action === 'jump' ? 'barrels' : row.action === 'duck' ? 'beam' : 'crates', lanes = [-1, 0, 1].filter((l) => l !== open);
       things.forEach((list, p) => {
         const obj = node(root, undefined, undefined, [trackX(p), 0, FAR]);
-        list.push({ live: true, kind, lanes, z: FAR, cleared: false, taken: [], obj, parts: build[kind](obj, lanes), row });
+        list.push({ live: true, kind, lanes, z: (now0 - d.next) * speed, cleared: false, taken: [], obj, parts: build[kind](obj, lanes), row, at: d.next });
       });
-      d.next = t + 2 + gapOf(stage, d.steps, skill);
+      d.next += beatsOf(gapOf(stage, d.steps, skill), beat) * beat;
     }
-    const [now, then] = way.upcoming(), { key, size } = now;
+    const [now] = way.upcoming(), { key, size } = now;
     if (now.steps !== d.steps) { hud.banner(key !== d.key ? `Key of ${KEYS[key].home}!` : size !== d.size ? `${SIZES[size]}!` : 'Faster!', 1500); sfx('powerUp', { vol: 0.6 }); }
     Object.assign(d, { key, size, steps: now.steps });
-    // Lanes may be taken as soon as they are shown; a jump or a duck has its moment, and the card turns green for it.
-    const z = things[1].find((x) => x.row === now)?.z ?? FAR, lane = LANE_OF[now.action], there = lane === hands.b.lane, hop = lane === undefined, go = hop && -z < READY * speed;
-    const { say: what, hand } = cue(now.action);
-    hud.moves(!midi.name ? 'Plug the piano back in' : there ? 'Stay in this lane' : hop ? `${go ? 'Now!' : 'Get ready:'} ${what}` : `Play ${what}`,
-      ACTIONS.map((action) => { const { name, notes } = cue(action); return { action, name, notes, state: action !== now.action ? '' : go || there ? 'go' : 'now' }; }),
-      then ? `Then ${cue(then.action, then).name}` : '', z / FAR, midi.name && !there ? hand : []);
+    music.key(pitch(KEYS[key].home)); music.intensity(0.3 + Math.min(6, d.row[1]) * 0.12); music.expect(midi.name ? cue(now.action).hand : []); // the band: in this key, lifting with the pianist's streak, with room for what comes next
+    // Done means played, and in time: a lane as soon as it is shown (and while it is held), a jump or a duck close to the obstacle.
+    const z = things[1].find((x) => x.row === now)?.z ?? FAR, left = -z / speed, lane = LANE_OF[now.action], row = now as Coming['row'], was = !!row.done;
+    if (lane !== undefined) row.done = hands.b.lane === lane && (was || played === now.action);
+    else if (now.action === 'jump') row.done = was || (played === 'jump' && left < 1.05);
+    else row.done = height < 0 && left < 1.0 ? true : was && left < 0.15;
+    if (row.done && !was) {
+      const off = left - LEAD[now.action], word = Math.abs(off) < 0.22 ? 'Perfect!' : lane !== undefined && off > 0 ? 'Ready!' : 'Good!';
+      road!.hit(now, runners[1].x, word);
+      sfx('confirmation', { vol: 0.35 });
+    } else if (played && played !== now.action && t > 0) hud.pop(trackX(1) + runners[1].x + 1.1, 1.5, 'Oops', '#ff8a80');
+    const coming = things[1].filter((x) => x.row && !x.taken.length).sort((a, b) => b.z - a.z).map((x) => ({ row: x.row!, z: x.z }));
+    const k = road!.kick(); if (k > kicked) { const R = runners[1]; R.squash = 0.8; R.flash = 1; R.pulse = 1; R.boom = 1; R.twirl = 1; } kicked = k; // the notes reach the runner: it squashes, glows, rings, spins
+    road!.update(dt0, coming, midi.held, speed, { at: clock.c.at / beat, beat }, { x: runners[1].x, y: Math.max(0, ghost.lift) * 2.4 }, t > -2.4 && midi.name !== '');
+    cueNow = { row: now, action: now.action, due: left - LEAD[now.action], notes: cue(now.action).hand, apart: skill === 1 ? APART : 0, done: !!row.done };
+    hud.p('h', 1, !midi.name ? 'Plug in your piano' : '');
   };
+  // Knocked out of the way, once: the thing itself flies off, and the empty place it stood in is still judged.
+  const knock = (p: number, th: Thing) => { if (!th.obj.enabled) return; th.obj.enabled = false; road!.knock(th.kind as 'barrels' | 'beam' | 'crates', th.parts, trackX(p) + runners[p].x, th.z, th.kind === 'crates' ? '#b7793a' : th.kind === 'beam' ? '#facc15' : '#e11d48'); };
   // A row has reached runner `p`. True if that settles it; false if it was hit and the usual crash follows.
   const judged = (p: number, th: Thing) => {
     const right = th.cleared;
     if (p) way.pass(th.row!, right); else { d.faced++; if (right) d.cleared++; }
     if (!right) { d.row[p] = 0; return false; }
-    const won = points(++d.row[p]);
+    const won = points(++d.row[p]); knock(p, th);
     d.scores[p] += won;
-    hitSound('phaseJump', d.row[p], 0.3); hud.pop(trackX(p) + runners[p].x, 2.4, won > 10 ? `+${won} five in a row!` : `+${won}`, '#fde047');
+    // The runner gets the run's own reward (burst, flash, shock ring, word); the pianist's was the grade on the sign, and its
+    // runner answers when the notes reach it (see the landing below).
+    if (p) { hitSound('phaseJump', d.row[p], 0.3); hud.pop(trackX(p) + runners[p].x + 1.3, 1.6, `+${won}`, '#fde047'); } else crew.clear(p, d.row[p], th.kind as 'barrels' | 'beam' | 'crates', th.lanes);
     return true;
   };
 
@@ -182,49 +135,24 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
   return (rawDt: number) => {
     const dt = Math.min(rawDt, 0.05), t = tick(rawDt);
     if (t === null) return;
+    dt0 = dt;
     if (duel) duelTick(t);
     const bonus = chords?.tick(dt, t) ?? 0; // one piano between two runners: it pays both, so the race stays fair
     for (let p = 0; p < n; p++) g.scores[p] += bonus;
-    const speed = (duel ? speedOf(d.steps) : 13 + 9 * Math.max(0, t / ROUND)) * hard, move = speed * dt;
+    const speed = duel ? pace : (13 + 9 * Math.max(0, t / ROUND)) * hard, move = duel ? moved : speed * dt;
     g.dist += move;
     if (!duel && t >= 0 && g.dist > g.nextRow) { g.nextRow = g.dist + Math.max(11, 24 - 8 * (t / ROUND)) / Math.sqrt(hard) + 4; spawn(t); }
-    if ((g.step -= dt) < 0) { g.step = 3.4 / speed; sfx('footstep_concrete', { vol: 0.25 }); }
 
     for (let p = 0; p < n; p++) {
       const pl = duel && p ? ghost : players[p], R = runners[p], list = things[p];
-      const air = isAir(pl), low = isLow(pl); // from the moment the move is clearly under way, not when it completes
-      // Analog steering: the runner is wherever your body puts it, continuously — with a gentle pull toward the
-      // nearest lane centre so you settle into lanes instead of hovering on the lines.
-      const free = pl.steer * LANE * 1.1, target = free + (Math.round(free / LANE) * LANE - free) * 0.35;
-      R.x += (Math.max(-LANE * 1.1, Math.min(LANE * 1.1, target)) - R.x) * Math.min(1, dt * 18);
-      const inLane = Math.round(R.x / LANE);
-      show(R.holder, pl.present);
-      R.holder.setLocalPosition(trackX(p) + R.x, Math.max(0, pl.lift) * 2.4, 0);
-      // The robot leans as you lean, and turns a little into a lane change.
-      R.holder.setLocalEulerAngles(0, (target - R.x) * -0.25 * DEG, (-pl.steer * 0.3 + (g.hurt[p] > 0 ? Math.sin(t * 40) * 0.15 : 0)) * DEG);
-      show(R.bubble, g.shield[p]);
-      if (show(R.shadow, pl.present)) { const up = Math.max(0, pl.lift) * 2.4, k = 1.7 / (1 + up * 0.5); R.shadow.setLocalPosition(trackX(p) + R.x, 0.04, 0.1); R.shadow.setLocalScale(k, 1, k * 0.8); } // the shadow stays on the road and shrinks as you leave it
-      // The runner is your body, continuously: it sinks as you start to bend and stretches as you rise, before any
-      // jump or duck has "triggered" — so the screen answers the first centimetre of every move.
-      const bend = Math.max(-0.3, Math.min(0.12, pl.lift * 0.4));
-      R.holder.setLocalScale(1 - bend * 0.5, 1 + bend, 1);
-      const want = air ? 'Jump' : low ? 'Sitting' : 'Running';
-      if (want !== R.now) {
-        R.anim.baseLayer?.transition(want, 0.08);
-        // Every move is answered the instant it is seen: a whoosh and dust at take-off, a thud on landing, a scrape into the slide.
-        if (t >= 0 && pl.present) {
-          sfx(want === 'Jump' ? 'maximize' : want === 'Sitting' ? 'minimize' : 'impactSoft_heavy', { vol: want === 'Running' ? 0.3 : 0.45 });
-          if (want !== 'Sitting') bursts.burst(trackX(p) + R.x, 0.15, 0.3, '#e7e5e4', 10, 3);
-        }
-        R.now = want;
-      }
-      R.anim.speed = R.now === 'Running' ? speed / 11 : 1;
+      const air = isAir(pl), low = isLow(pl), inLane = crew.move(p, pl, dt, t, speed, g.shield[p]);
 
       let next: Thing | undefined;
       for (const th of list) {
         if (!th.live) continue;
-        th.z += move;
+        if (th.at === undefined) th.z += move; // (a duel's are placed by the beat, above)
         th.obj.setLocalPosition(trackX(p), 0, th.z);
+        if (!duel && (th.kind === 'crates' || th.kind === 'beam') && th.z > WINDOW) th.obj.setLocalScale(1, Math.max(0.02, 1 - (th.z - WINDOW) / 1.8), 1); // beaten: it drops flat behind you, and never hides you from the camera
         const near = Math.abs(th.z) < WINDOW;
         if (th.kind === 'coins') {
           th.parts.forEach((c, k) => {
@@ -235,8 +163,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
             if (pl.present && Math.abs(cz) < 0.9 && (magnet || th.lanes[0] === inLane) && !air) {
               c.enabled = false;
               g.scores[p] += 10 * (g.double[p] > t ? 2 : 1);
-              hitSound('pepSound', th.taken.push(true), 0.5);
-              bursts.burst(trackX(p) + R.x, 1.1, 0, '#fde047', 6, 4);
+              crew.coin(p, th.taken.push(true));
             }
           });
         } else if (th.kind === 'magnet' || th.kind === 'shield' || th.kind === 'double') {
@@ -246,7 +173,7 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
             if (th.kind === 'shield') g.shield[p] = true; else g[th.kind][p] = t + POWER_TIME;
             sfx('powerUp', { vol: 0.9 }); say('power_up');
             g.said[p] = { text: { magnet: 'Magnet!', shield: 'Shield!', double: 'Double coins!' }[th.kind], until: t + 1.5 };
-            bursts.burst(trackX(p) + R.x, 1.3, 0, '#f472b6', 30, 8);
+            crew.power(p);
           }
         } else {
           if (near && (th.kind === 'barrels' ? air : th.kind === 'beam' ? low : !th.lanes.includes(inLane))) th.cleared = true; // any moment in the window counts
@@ -256,37 +183,35 @@ export default async function runGame({ n: bodies, stage, duel, onEnd, hud, scen
             th.taken.push(true);
             if (!pl.present) { if (duel && p) th.row!.passed = true; /* nobody running on this track */ }
             else if (duel && judged(p, th)) { /* scored by the duel's own rules */ }
-            else if (th.cleared) { g.scores[p] += 15 * (1 + Math.min(20, ++g.combo[p]) / 10); hitSound('phaseJump', g.combo[p], 0.35); }
-            else if (g.shield[p]) { g.shield[p] = false; sfx('impactGlass_heavy'); bursts.burst(trackX(p) + R.x, 1.2, 0, '#f472b6', 40, 10); g.said[p] = { text: 'Shield saved you', until: t + 1.2 }; }
+            else if (th.cleared) { g.scores[p] += 15 * (1 + Math.min(20, ++g.combo[p]) / 10); crew.clear(p, g.combo[p], th.kind as 'barrels' | 'beam' | 'crates', th.lanes); }
+            else if (g.shield[p]) { g.shield[p] = false; crew.saved(p); g.said[p] = { text: 'Shield saved you', until: t + 1.2 }; }
             else {
-              g.combo[p] = 0; g.hurt[p] = 0.5;
-              sfx(th.kind === 'beam' ? 'impactMetal_heavy' : 'impactWood_heavy'); hud.shake(); hud.flash('#ef4444'); hitStop(110);
-              bursts.burst(trackX(p) + R.x, 1.2, 0, th.kind === 'beam' ? '#22d3ee' : '#b45309', 40, 11); // the obstacle goes to splinters
+              g.combo[p] = 0; crew.crash(p, th.kind as 'barrels' | 'beam' | 'crates');
               th.obj.enabled = false;
             }
           }
         }
+        if (duel && p && th.kind !== 'coins' && th.z > 1.1 && th.obj.enabled) th.obj.enabled = false; // the piano is in front: nothing passes through it
+        if (duel && p && th.kind === 'crates' && th.z > -3.4 && (th.row as Coming['row']).done && !th.lanes.includes(inLane)) knock(p, th); // played right: the carts are out of the way before the runner gets there
         if (th.z > 12) { th.live = false; th.obj.destroy(); }
       }
       things[p] = list.filter((th) => th.live);
-      g.hurt[p] = Math.max(0, g.hurt[p] - dt);
       const power = g.magnet[p] > t ? `Magnet ${Math.ceil(g.magnet[p] - t)}s` : g.double[p] > t ? `Double ${Math.ceil(g.double[p] - t)}s` : '';
-      if (!duel || !p) hud.p('h', p, g.said[p].until > t ? g.said[p].text : t < 25 && next && next.z > -30 ? HINT[next.kind]! : power || (!duel && g.combo[p] >= 3 ? `×${(1 + Math.min(20, g.combo[p]) / 10).toFixed(1)}` : ''));
+      if (duel && !p) { const a = next && pl.present && next.z > -32 ? next.row!.action : undefined, l = a && LANE_OF[a]; road!.coach(a, trackX(0) + R.x, Math.max(0, pl.lift) * 2.4, next ? Math.max(0, 1 + next.z / 14) : 0, a === 'jump' ? air : a === 'duck' ? low : l === inLane); }
+      if (!duel || !p) hud.p('h', p, duel && !pl.present ? 'Step into view' : g.said[p].until > t ? g.said[p].text : !duel && t < 25 && next && next.z > -30 ? HINT[next.kind]! : power || (!duel && g.combo[p] >= 3 ? `×${(1 + Math.min(20, g.combo[p]) / 10).toFixed(1)}` : ''));
     }
     if (!duel) music.intensity(0.3 + Math.max(g.combo[0], g.combo[1]) / 14);
 
-    for (const s of scenery) { if ((s.z += move) > 12) s.z += FAR - 12; s.e.setLocalPosition(s.x, 0, s.z); }
-    heaven.drive(g.dist); earth.drive(g.dist);
+    world.drive(move, g.dist, dt);
     const rush = Math.min(1, Math.max(0, t / ROUND) * 0.9 + (hard - 1) * 0.15); // how far into its top speed this run is
-    wind.forEach((w, i) => { if ((w.z += move * 2.2) > 9) { w.z = FAR * (0.4 + 0.6 * Math.random()); w.x = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 8); w.y = 0.6 + Math.random() * 6; } air.place(i, w.x, w.y, w.z, 1 + rush * 3); air.fade(i, Math.max(0, rush - 0.25) * 0.3); });
-    air.commit();
-    // The camera runs with you: it leans into your lean, sinks a little in a slide, and the view widens as the pace picks up.
-    const lead = players[0], sway = n === 1 ? lead.steer * 0.9 : 0, cam = scene.camera;
-    look.x += (sway - look.x) * Math.min(1, dt * 5); look.y += ((isLow(lead) && n === 1 ? -0.5 : 0) - look.y) * Math.min(1, dt * 6);
-    cam.setPosition(look.x * 0.8, 4.4 + look.y + Math.sin(g.dist * 0.9) * 0.035, 8.5); cam.lookAt(look.x * 1.6, 1.6 + look.y * 0.5, -12); cam.rotateLocal(0, 0, -look.x * 2.2);
-    cam.camera!.fov = 55 + Math.min(9, rush * 9);
-    bursts.update(dt);
-    if (duel) { hud('s0', players[0].present ? `🏃 ${duel.names[0]} ${d.scores[0]}` : 'Step into view'); hud('s1', `🎹 ${duel.names[1]} ${d.scores[1]}`); }
+    crew.after(dt, { move, speed, dist: g.dist, rush });
+    if (duel) { const cam = scene.camera; cam.setPosition(DUEL_CAM.x, DUEL_CAM.y + Math.sin(g.dist * 0.9) * 0.03, DUEL_CAM.z); cam.lookAt(DUEL_CAM.x, DUEL_CAM.look, -12); cam.camera!.fov = 55 - road!.kick() * 3.5; cam.camera!.nearClip = 5; } // nothing within 5 m of the lens (the keys are 6 m away): flags and crates passing over or beside it are never seen up close
+    if (duel) {
+      // The race: a crown on the leader, the tug of war under the clock, and a shout when the lead changes hands.
+      const [a, b] = d.scores, lead = a > b ? 0 : b > a ? 1 : d.lead;
+      hud('s0', String(a)); hud('s1', String(b)); hud.race?.(a, b);
+      if (lead !== d.lead && t > 0) { if (d.lead >= 0) { hud.banner(`${lead ? '🎹' : '🏃'} ${duel.names[lead]} takes the lead!`, 1600); sfx('powerUp', { vol: 0.5 }); } d.lead = lead; }
+    }
     else scoreHud(hud, n, g.scores);
   };
 }

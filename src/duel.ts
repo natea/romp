@@ -65,6 +65,23 @@ export const DUEL_ROUND = 120;
 // Seconds between obstacles, by pace and by how much there is to press. Every drill the musician does well tightens it, and speeds the track up, for both.
 export const gapOf = (pace: number, steps: number, skill: number) => Math.max(2, [5, 3.8, 2.8][pace - 1] * [0.8, 1, 1, 1.1, 1.25, 1.25][skill] * 0.95 ** steps);
 export const speedOf = (steps: number) => 13 * Math.min(1.35, 1 + 0.05 * steps);
+// Everything arrives on the band's beat. `beatsOf`: a gap in whole beats, never so few that two moves run into each other.
+export const beatsOf = (gap: number, beat: number) => Math.max(Math.ceil(2 / beat), Math.round(gap / beat));
+// The duel's clock: seconds since the band's first beat. It moves with the frames, so nothing on the road ever jerks, and leans
+// toward what the speakers are playing: up to a quarter faster or slower, and by the nearest beat, until the two agree again.
+export function beatClock(beat: number) {
+  const c = { at: 0, off: 0, started: false };
+  // `heard`: seconds since the first beat by the sound card, or null while there is no sound. Returns how far time moved.
+  const tick = (dt: number, heard: number | null) => {
+    if (!c.started && heard !== null) { c.started = true; c.at = heard - dt; }
+    const want = heard === null ? 0 : heard - (c.at + dt);
+    c.off = want - Math.round(want / beat) * beat;
+    const step = dt + Math.max(-dt / 4, Math.min(dt / 4, c.off * Math.min(1, dt * 8)));
+    c.at += step;
+    return step;
+  };
+  return { c, tick };
+}
 const MISSES_ALLOWED = 2; // in one drill; more, and the drill is done again
 export const points = (row: number) => (row % 5 ? 10 : 20); // every fifth clear in a row pays double
 

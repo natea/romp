@@ -167,6 +167,32 @@ th { color: var(--ink-dim); font-weight: 500; font-size: 1rem; } td.lead, .lead 
 .hud.p1, .hud.score.solo { left: 2rem; --tone: var(--p1); } .hud.p2 { right: 2rem; --tone: var(--p2); }
 .hud.banner { paint-order: stroke fill; -webkit-text-stroke: 0.6rem rgba(20, 9, 58, 0.9); top: 27%; left: 50%; transform: translateX(-50%); font-size: 4.4rem; line-height: 1.1; white-space: nowrap; color: var(--yellow); text-shadow: 0 0.35rem 0 rgba(0, 0, 0, 0.45), 0 0 2.5rem rgba(255, 225, 77, 0.55); }
 .hud.score.team { left: 2rem; --tone: var(--yellow); }
+/* Slice: the score and clock are painted on the wood in bevelled gold, big enough to read from the sofa, and say what they are. */
+.stage.slice :is(.hud.score, .hud.clock) { background: linear-gradient(#fffbe0 0%, #ffe066 38%, #ffb21a 62%, #c26a00 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; -webkit-text-stroke: 0; border: 0; border-radius: 0; padding: 0; text-shadow: none; line-height: 0.95;
+  filter: drop-shadow(0 0.16rem 0 #4a2200) drop-shadow(0 -0.12rem 0 #4a2200) drop-shadow(0.14rem 0 0 #4a2200) drop-shadow(-0.14rem 0 0 #4a2200) drop-shadow(0 0.4rem 0.3rem rgba(0, 0, 0, 0.55)); }
+.stage.slice .hud.score { font-size: 5.4rem; top: 1rem; display: flex; align-items: center; gap: 0.6rem; }
+.stage.slice .hud.score::before { content: '🍉'; font-size: 3.6rem; -webkit-text-fill-color: initial; }
+.stage.slice .hud.score.p2 { flex-direction: row-reverse; }
+.stage.slice .hud.clock { font-size: 4.6rem; top: 1rem; min-width: 0; height: auto; display: block; text-align: center; }
+.stage.slice .hud.clock::after { content: 'TIME'; display: block; font-size: 1.3rem; letter-spacing: 0.16em; margin-top: 0.1rem; -webkit-text-fill-color: #fff3d0; }
+.stage.slice.lives .hud.clock::after { content: 'LIVES'; } .stage.slice.lives .hud.clock { background: none; -webkit-text-fill-color: #ff3b3b; }
+.stage.slice .hud.hint { background: none; color: #fff; font-size: 2.2rem; paint-order: stroke fill; -webkit-text-stroke: 0.4rem rgba(40, 16, 0, 0.9); text-shadow: 0 0.25rem 0.2rem rgba(0, 0, 0, 0.5); }
+.stage.slice .hud.hint.solo { top: 9.4rem; }
+@property --split { syntax: '<percentage>'; inherits: true; initial-value: 50%; }
+/* The duel's tug of war, under the clock: each side's colour pushes the knot toward the other; the gap sits under the knot. */
+.race { --split: 50%; position: absolute; top: 7.6rem; left: 30%; right: 30%; height: 1.2rem; border-radius: 1rem; pointer-events: none; border: 0.22rem solid rgba(18, 10, 46, 0.85);
+  background: linear-gradient(90deg, var(--p1) calc(var(--split) - 0.6rem), #fff calc(var(--split) - 0.6rem), #fff calc(var(--split) + 0.6rem), var(--p2) calc(var(--split) + 0.6rem)); box-shadow: 0 0.25rem 0 rgba(0, 0, 0, 0.35); transition: --split 0.5s; }
+.race b { position: absolute; left: var(--split); top: 50%; width: 2.2rem; height: 2.2rem; margin: -1.1rem 0 0 -1.1rem; border-radius: 50%; background: #fff; border: 0.25rem solid rgba(18, 10, 46, 0.9); box-shadow: 0 0 1.4rem rgba(255, 255, 255, 0.8); transition: left 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.race span { position: absolute; left: var(--split); top: 1.7rem; transform: translateX(-50%); font-weight: 700; font-size: 2.4rem; white-space: nowrap; color: #fff; paint-order: stroke fill; -webkit-text-stroke: 0.4rem rgba(20, 9, 58, 0.92); transition: left 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.stage[data-lead='a'] .race span { color: var(--p1); } .stage[data-lead='b'] .race span { color: var(--p2); }
+.race em { position: absolute; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 2.4rem; line-height: 1; } .race em:first-child { right: calc(100% + 0.5rem); } .race em:nth-child(2) { left: calc(100% + 0.5rem); }
+/* Each side's card: whose it is, small, over the points, big. The leader's card is crowned and lit. */
+.side { --tone: var(--p1); position: absolute; top: 1.5rem; left: 2rem; min-width: 12rem; padding: 0.5rem 1.6rem 0.6rem; text-align: center; border-radius: 1.6rem; background: rgba(18, 10, 46, 0.84); border: 0.28rem solid var(--tone); pointer-events: none; transition: box-shadow 0.3s; }
+.side.p2 { --tone: var(--p2); left: auto; right: 2rem; } .side small { display: block; font-size: 1.5rem; font-weight: 600; line-height: 1.2; color: #fff; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side .hud.score { position: static; padding: 0; border: 0; border-radius: 0; background: none; font-size: 4.4rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.side i { position: absolute; top: -1.5rem; right: -1.3rem; font-style: normal; font-size: 3.2rem; line-height: 1; rotate: 18deg; scale: 0; transition: scale 0.4s cubic-bezier(0.34, 1.56, 0.64, 1); } .side.p2 i { right: auto; left: -1.3rem; rotate: -18deg; }
+.stage[data-lead='a'] .side.p1, .stage[data-lead='b'] .side.p2 { box-shadow: 0 0 2rem -0.2rem var(--tone); } .stage[data-lead='a'] .side.p1 i, .stage[data-lead='b'] .side.p2 i { scale: 1; }
+.duel-stage .hud.hint { top: 10.4rem; }
 .pops { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .pops span { position: absolute; opacity: 0; font-weight: 700; font-size: 2.3rem; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 0.42rem rgba(20, 9, 58, 0.92); text-shadow: 0 0.22rem 0 rgba(0, 0, 0, 0.45); }
 .hud.hint { top: 6.4rem; font-size: 1.9rem; padding: 0.1rem 1.2rem; border-radius: 1.5rem; background: rgba(255, 255, 255, 0.92); color: #14093a; text-shadow: none; }
@@ -193,13 +219,8 @@ th { color: var(--ink-dim); font-weight: 500; font-size: 1rem; } td.lead, .lead 
 
 /* ---- Chord Duel: the five chords of the key, laid out as the moves they make, under the musician's score ---- */
 .duel-set { display: grid; grid-template-columns: 9rem 1fr; gap: 0.5rem 0.7rem; align-items: center; } .duel-set b { grid-row: 1 / 3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .duel-set .row { flex-wrap: nowrap; gap: 0.7rem; } .duel-set .seg { gap: 0.1rem; } .duel-set .seg button { padding: 0.4rem 0.75rem; font-size: 1.05rem; white-space: nowrap; }
-.hud.moves { top: 6rem; right: 2rem; width: 38rem; padding: 0.3rem 0.6rem 1rem; border-radius: 1.4rem; overflow: hidden; background: rgba(18, 10, 46, 0.88); border: 0.25rem solid var(--p2); display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
-.moves > b { padding-left: 0.5rem; font-size: 2rem; line-height: 1.3; color: var(--yellow); } .moves > small { padding-right: 0.5rem; font-size: 1.5rem; color: var(--ink-soft); }
-.moves > div { grid-area: 2 / 1 / 3 / 3; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.35rem; }
-.moves span { display: flex; flex-direction: column; align-items: center; padding: 0.15rem 0; border-radius: 0.8rem; font-size: 1.75rem; line-height: 1.15; white-space: nowrap; background: rgba(255, 255, 255, 0.1); }
-.moves .jump { margin-left: 0.5rem; } .moves span small { font-size: 1.3rem; color: var(--ink-soft); } .moves span em { font-size: 1.05rem; font-style: normal; color: var(--ink-soft); }
-.moves :is(.now, .go), .moves :is(.now, .go) :is(small, em) { background: var(--yellow); color: #14093a; text-shadow: none; } .moves .go, .moves .go :is(small, em) { background: var(--lime); }
-.moves > i { position: absolute; left: 0; bottom: 0; width: 100%; height: 0.6rem; background: var(--yellow); transform-origin: left; }
+.piano .white { width: calc(100% / var(--whites, 52)); }
+.piano .black { width: calc(100% / var(--whites, 52) * 0.62); margin-left: calc(100% / var(--whites, 52) * -0.31); }
 
 /* ---- Pause ---- */
 .pause { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(10, 6, 28, 0.72); animation: screen-in 250ms ease-out both; }
@@ -216,3 +237,143 @@ th { color: var(--ink-dim); font-weight: 500; font-size: 1rem; } td.lead, .lead 
 .presence span:empty { display: none; }
 .presence.small { opacity: 0.65; }
 .presence.small canvas { width: 5.6rem; height: 3.15rem; }
+
+/* ======== Menus, round 1: the games' world behind every menu, big words, one obvious thing to do ========
+   The canvas (lobby.ts) sits behind the page; cards and demo windows are holes it draws into (data-view). */
+:root { --ink-dark: #1b1145; --sky: #2b95ff; }
+.world { position: fixed; inset: 0; z-index: 0; }
+.world canvas { display: block; }
+.backdrop:not(.ingame) { background: linear-gradient(180deg, #1683f5, #a8ecff 70%, #6fce3f 70.5%); }
+body.live .backdrop:not(.ingame) { display: none; }
+.screen { z-index: 1; padding: 2.2rem 3.4rem; }
+.loud { color: #fff; font-weight: 700; paint-order: stroke fill; -webkit-text-stroke: 0.45rem var(--ink-dark); text-shadow: 0 0.38rem 0 var(--ink-dark); letter-spacing: 0.01em; }
+.loud.small { font-size: 1.6rem; -webkit-text-stroke-width: 0.3rem; text-shadow: 0 0.2rem 0 var(--ink-dark); }
+h1.loud { font-size: 4.2rem; } h1.loud.huge { font-size: 7rem; } h2.loud { font-size: 2.6rem; color: #fff; }
+.center { text-align: center; align-self: center; }
+.bar { display: flex; align-items: center; gap: 1.6rem; min-height: 6rem; } .bar h1 { text-align: center; }
+.home .bar h1 { padding-right: 11rem; }
+.logo span { paint-order: stroke fill; -webkit-text-stroke: 0.4rem var(--ink-dark); text-shadow: 0 0.4rem 0 var(--ink-dark); }
+.logo.huge span { -webkit-text-stroke-width: 1rem; text-shadow: 0 1.1rem 0 var(--ink-dark); }
+
+/* Buttons: chunky toys. White with dark ink; the one thing to do next is hot pink and huge. */
+button { color: var(--ink-dark); background: #fff; border: 0.3rem solid var(--ink-dark); box-shadow: 0 0.45rem 0 var(--ink-dark); font-weight: 700; }
+button:hover, button.hot { background: #fff7c2; border-color: var(--ink-dark); box-shadow: 0 0.7rem 0 var(--ink-dark), 0 0 0 0.45rem #ffd93d; }
+button:active { box-shadow: 0 0.1rem 0 var(--ink-dark); }
+button.primary { color: #fff; background: linear-gradient(180deg, #ff6aa8, #ff3d7f); border-color: var(--ink-dark); paint-order: stroke fill; -webkit-text-stroke: 0.25rem var(--ink-dark); text-shadow: 0 0.2rem 0 var(--ink-dark); }
+button.primary:hover, button.primary.hot { background: linear-gradient(180deg, #ff8cbd, #ff4f8c); }
+button.giant { font-size: 4rem; padding: 1.1rem 6rem; border-radius: 2.6rem; border-width: 0.4rem; box-shadow: 0 0.7rem 0 var(--ink-dark); }
+button.giant::before { border: none; inset: 0; box-shadow: 0 0 0 0 rgba(255, 217, 61, 0.9); animation: beckon 1.8s ease-out infinite; }
+@keyframes beckon { 0% { box-shadow: 0 0 0 0 rgba(255, 217, 61, 0.85); } 70% { box-shadow: 0 0 0 1.6rem rgba(255, 217, 61, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 217, 61, 0); } }
+button.big { font-size: 2.6rem; padding: 1.2rem 3.4rem; border-radius: 2rem; }
+button.back { font-size: 2rem; padding: 0.9rem 2rem; border-radius: 1.8rem; }
+.chip { font-size: 1.7rem; padding: 0.7rem 1.6rem; border-radius: 1.6rem; display: inline-flex; align-items: center; gap: 0.6rem; }
+.chip.quiet { background: rgba(27, 17, 69, 0.72); color: #fff; border: 0.2rem solid rgba(255, 255, 255, 0.5); font-weight: 600; box-shadow: none; }
+.chip .stars { font-size: 1.5rem; }
+.seg { background: rgba(27, 17, 69, 0.55); border: 0.25rem solid var(--ink-dark); border-radius: 2rem; }
+.seg button { color: #fff; font-weight: 700; } .seg button:hover, .seg button.hot { background: rgba(255, 255, 255, 0.2); box-shadow: none; }
+.seg button[aria-pressed='true'] { background: #ffd93d; color: var(--ink-dark); box-shadow: 0 0.3rem 0 var(--ink-dark); }
+.seg.big button { font-size: 2.2rem; padding: 0.8rem 2.2rem; display: inline-flex; align-items: center; gap: 0.7rem; }
+.bot { width: 3.2rem; height: 3.2rem; flex: none; } .bots { display: inline-flex; } .bots .bot + .bot { margin-left: -1rem; }
+.panel { background: rgba(27, 17, 69, 0.88); border: 0.3rem solid var(--ink-dark); }
+
+/* Title: the runners on the left, the name and Start on the right. */
+.title-side { position: absolute; right: 4rem; top: 4rem; width: 46rem; display: flex; flex-direction: column; align-items: center; gap: 1.4rem; }
+.logo.huge { font-size: 14rem; }
+.tagline { font-size: 4rem; transform: rotate(-3deg); margin: -1rem 0 1.4rem; color: #ffd93d; }
+.tips { position: absolute; left: 0; right: 0; bottom: 2.4rem; display: flex; justify-content: center; gap: 1.2rem; }
+.tips span { font-size: 1.7rem; font-weight: 600; color: #fff; background: rgba(27, 17, 69, 0.72); border-radius: 1.6rem; padding: 0.5rem 1.4rem; }
+.credit { position: absolute; right: 1.4rem; bottom: 0.5rem; font-size: 0.95rem; color: #fff; background: rgba(27, 17, 69, 0.6); border-radius: 1rem; padding: 0.15rem 0.7rem; }
+
+/* Home: three windows into the games, as big as the screen allows. */
+.home .cards { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.4rem; padding: 0.6rem 1rem 0; min-height: 0; }
+.home button.card { min-height: 0; padding: 0; border: 0.75rem solid #fff; border-radius: 2.8rem; background: transparent; box-shadow: 0 0.8rem 0 var(--ink-dark), 0 0 0 0.3rem var(--ink-dark); justify-content: flex-end; }
+body:not(.live) .home button.card { background: linear-gradient(140deg, var(--a), var(--b)); }
+.home button.card::after { display: none; }
+.home button.card::before { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background: radial-gradient(circle at 100% 100%, transparent 2.05rem, #fff 2.1rem) 0 0 / 2.05rem 2.05rem no-repeat, radial-gradient(circle at 0 100%, transparent 2.05rem, #fff 2.1rem) 100% 0 / 2.05rem 2.05rem no-repeat,
+    radial-gradient(circle at 100% 0, transparent 2.05rem, #fff 2.1rem) 0 100% / 2.05rem 2.05rem no-repeat, radial-gradient(circle at 0 0, transparent 2.05rem, #fff 2.1rem) 100% 100% / 2.05rem 2.05rem no-repeat; }
+.home button.card:hover, .home button.card.hot { transform: translateY(-0.6rem) scale(1.04); border-color: #ffd93d; background: transparent; box-shadow: 0 1.2rem 0 var(--ink-dark), 0 0 0 0.3rem var(--ink-dark), 0 0 4rem #ffd93d; }
+.home button.card:hover::before, .home button.card.hot::before { filter: sepia(1) saturate(6) hue-rotate(5deg); }
+.view { position: absolute; inset: 0; pointer-events: none; }
+.card b.loud { position: relative; z-index: 2; font-size: 5.4rem; line-height: 1; padding: 0 0 1.6rem 1.8rem; -webkit-text-stroke-width: 0.6rem; text-shadow: 0 0.45rem 0 var(--ink-dark); }
+.card .tag { position: absolute; z-index: 2; top: 1.2rem; left: 1.2rem; font-size: 1.5rem; font-weight: 700; color: #fff; background: rgba(27, 17, 69, 0.78); border-radius: 1.2rem; padding: 0.2rem 0.9rem; }
+.who { display: flex; justify-content: center; align-items: center; gap: 1.6rem; padding: 1.2rem 0 0.4rem; }
+.chip.players { font-size: 1.9rem; gap: 1.2rem; } .chip.players span { display: inline-flex; align-items: center; gap: 0.4rem; } .chip.players .bot { width: 2.6rem; height: 2.6rem; }
+
+/* More, players, quests */
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2rem; padding: 2rem 4rem; }
+.tiles button { font-size: 2.3rem; height: 13rem; border-radius: 2.4rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.6rem; overflow: hidden; }
+.tiles button em { font-style: normal; font-size: 4.4rem; line-height: 1; }
+.people { display: grid; grid-template-columns: 1fr 1fr; gap: 2.4rem; padding: 2rem 6rem; }
+.person { padding: 2rem 2.4rem; gap: 1.4rem; border-color: var(--tone); } .person .row button { font-size: 2rem; padding: 0.9rem 2.2rem; }
+.quests { max-width: 60rem; align-self: center; width: 100%; padding: 2rem 2.4rem; gap: 1.2rem; } .quests .quest { font-size: 1.8rem; }
+
+/* How to play: the characters show it, one word each. */
+.demos { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.2rem; min-height: 0; padding: 0.4rem 0.5rem 0; }
+.demos.two { grid-template-columns: 1fr 1fr; gap: 3rem; }
+.demo { position: relative; border: 0.65rem solid #fff; border-radius: 2.4rem; box-shadow: 0 0.7rem 0 var(--ink-dark), 0 0 0 0.3rem var(--ink-dark); display: flex; flex-direction: column; justify-content: flex-end; align-items: center; animation: card-in 480ms var(--bounce) both; animation-delay: calc(var(--i, 0) * 90ms); }
+body:not(.live) .demo { background: linear-gradient(140deg, var(--a, #3da5ff), var(--b, #7af0b8)); }
+.demo::before { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background: radial-gradient(circle at 100% 100%, transparent 1.75rem, #fff 1.8rem) 0 0 / 1.75rem 1.75rem no-repeat, radial-gradient(circle at 0 100%, transparent 1.75rem, #fff 1.8rem) 100% 0 / 1.75rem 1.75rem no-repeat,
+    radial-gradient(circle at 100% 0, transparent 1.75rem, #fff 1.8rem) 0 100% / 1.75rem 1.75rem no-repeat, radial-gradient(circle at 0 0, transparent 1.75rem, #fff 1.8rem) 100% 100% / 1.75rem 1.75rem no-repeat; }
+.demo b.loud { position: relative; z-index: 2; font-size: 4.4rem; line-height: 1; padding-bottom: 1.4rem; }
+.demo b small { display: block; text-align: center; font-size: 2.2rem; color: #ffd93d; -webkit-text-stroke-width: 0.35rem; }
+.duel .demo { border-color: var(--tone); } .duel .demo::before { filter: none; }
+.duel .demo b.loud { padding-bottom: 0.6rem; }
+.duel .duel-set { position: relative; z-index: 2; margin-bottom: 1.4rem; font-size: 1.6rem; }
+.go { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 2rem; padding-top: 1.8rem; }
+.go > :first-child { justify-self: start; } .go > :last-child { justify-self: end; }
+.sheet { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: rgba(12, 6, 40, 0.6); animation: screen-in 260ms var(--bounce) both; }
+.sheet .panel { width: 72rem; max-height: 50rem; padding: 2.2rem 2.8rem; gap: 1.4rem; align-items: center; text-align: center; border-color: var(--tone, #fff); }
+.sheet .panel > .primary { font-size: 2.4rem; padding: 0.8rem 4rem; }
+.sheet .path { justify-content: center; } .sheet .goals { justify-content: center; font-size: 1.5rem; } .sheet .dim { font-size: 1.4rem; }
+.sheet .goal { background: rgba(255, 255, 255, 0.1); }
+.opts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.2rem; width: 100%; }
+.opts button { font-size: 2.1rem; padding: 1.1rem 0.6rem; border-radius: 1.6rem; }
+.opts button[aria-pressed='true'] { background: #ffd93d; box-shadow: 0 0.45rem 0 var(--ink-dark), 0 0 0 0.4rem #fff; }
+.tabs button { font-size: 1.9rem; }
+
+/* Pause: three words and two buttons, over the frozen game. */
+.pause { background: rgba(12, 6, 40, 0.66); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.4rem; }
+.pause h1.loud { font-size: 8rem; } .pause .row { gap: 2.4rem; }
+
+/* Swap */
+.swap { align-items: center; justify-content: space-between; text-align: center; padding-bottom: 3rem; }
+.halves { position: absolute; top: 30%; left: 4rem; right: 4rem; display: flex; justify-content: space-between; pointer-events: none; }
+.halves div { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; width: 26rem; } .halves b { font-size: 3rem; color: var(--tone); } .halves .score { font-size: 7rem; line-height: 1; }
+
+/* Results: the winner dances on the podium; the numbers are big; the next round is one press away. */
+.finish { align-items: stretch; overflow: hidden; }
+.tallies { min-height: 0; } .tally .news { display: flex; gap: 0.8rem; flex-wrap: wrap; justify-content: center; }
+.finish .title-chip { align-self: flex-start; font-size: 1.9rem; }
+.tallies { flex: 1; display: flex; justify-content: flex-end; padding-right: 6rem; }
+.tally { width: 40rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.7rem; text-align: center; }
+.tally .score { font-size: 10rem; line-height: 1; -webkit-text-stroke-width: 0.8rem; text-shadow: 0 0.7rem 0 var(--ink-dark); }
+.tally .bigstars { font-size: 6rem; gap: 1rem; } .tally .bigstars span { color: rgba(27, 17, 69, 0.5); paint-order: stroke fill; -webkit-text-stroke: 0.35rem var(--ink-dark); }
+.tally .bigstars span.on { color: #ffd93d; text-shadow: 0 0 2rem rgba(255, 225, 77, 0.8), 0 0.35rem 0 var(--ink-dark); }
+.tally .toast { font-size: 1.9rem; padding: 0.4rem 1.4rem; border: 0.25rem solid var(--ink-dark); animation-delay: calc(var(--i) * 250ms + 1300ms); }
+.tally .dim { color: #fff; font-size: 1.35rem; background: rgba(27, 17, 69, 0.6); border-radius: 1rem; padding: 0.15rem 0.9rem; }
+.finish.two { align-items: center; } .finish.two .title-chip { position: absolute; left: 3.4rem; top: 2.2rem; }
+.finish.two .tallies { width: 100%; justify-content: space-between; padding: 0 1rem; }
+.finish.two .tally { width: 30rem; } .finish.two .tally .score { font-size: 9rem; } .finish.two .tally .bigstars { font-size: 5rem; }
+.who-name { font-size: 3.2rem; color: var(--tone); }
+.finish .go { padding-top: 0.6rem; width: 100%; }
+.finish:not(.two) .go { grid-template-columns: 1fr auto auto auto; }
+.finish:not(.two) .go > :first-child { grid-column: 2; }
+
+/* The hand pointer: bigger, and it says where it is from across the room. */
+.cursor { width: 6.4rem; height: 6.4rem; margin: -3.2rem 0 0 -3.2rem; box-shadow: 0 0 0 0.3rem var(--ink-dark), 0 0 2rem #fff; }
+
+.presence.empty { display: none; }
+/* Each window is framed in its game's colour, so the three read apart from across the room. */
+.home button.card { border-color: var(--a); }
+.home button.card::before { --edge: var(--a); background: radial-gradient(circle at 100% 100%, transparent 2.05rem, var(--edge) 2.1rem) 0 0 / 2.05rem 2.05rem no-repeat, radial-gradient(circle at 0 100%, transparent 2.05rem, var(--edge) 2.1rem) 100% 0 / 2.05rem 2.05rem no-repeat,
+    radial-gradient(circle at 100% 0, transparent 2.05rem, var(--edge) 2.1rem) 0 100% / 2.05rem 2.05rem no-repeat, radial-gradient(circle at 0 0, transparent 2.05rem, var(--edge) 2.1rem) 100% 100% / 2.05rem 2.05rem no-repeat; }
+.home button.card::after { display: block; content: ''; position: absolute; inset: -0.75rem; border-radius: inherit; border: 0.25rem solid rgba(255, 255, 255, 0.85); transform: none; background: none; pointer-events: none; z-index: 1; }
+.home button.card:hover::before, .home button.card.hot::before { --edge: #ffd93d; filter: none; }
+.home button.card:hover::after, .home button.card.hot::after { transform: none; transition: none; }
+/* Game windows read like printed key art: a sheen across the top of the glass, and the bottom darkened under the name so it
+   sits on the picture instead of fighting it. The picked one breathes a warm glow. */
+body.live .home button.card, body.live .home button.card:hover, body.live .home button.card.hot { background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0) 22%, rgba(255, 255, 255, 0) 52%, rgba(24, 8, 70, 0.5) 100%); }
+.home button.card.hot { animation: hot-glow 1.6s ease-in-out infinite; }
+@keyframes hot-glow { 0%, 100% { box-shadow: 0 1.2rem 0 var(--ink-dark), 0 0 0 0.3rem var(--ink-dark), 0 0 3rem rgba(255, 217, 61, 0.7); } 50% { box-shadow: 0 1.2rem 0 var(--ink-dark), 0 0 0 0.3rem var(--ink-dark), 0 0 5.5rem rgba(255, 217, 61, 1); } }
